@@ -21,6 +21,44 @@ public class UserRepository {
 
     public DataSource dataSource() { return dataSource; }
 
+    public void saveAvatar(long userId, byte[] thumbnail) {
+        try (Connection connection = dataSource.getConnection(); PreparedStatement statement = connection.prepareStatement(
+                "UPDATE users SET avatar_image = ? WHERE id = ?")) {
+            statement.setBytes(1, thumbnail);
+            statement.setLong(2, userId);
+            statement.executeUpdate();
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Could not save avatar", exception);
+        }
+    }
+
+    public Optional<UserAvatar> findChatAvatar(long viewerId, long conversationId, long userId) {
+        String sql = """
+                SELECT u.avatar_image FROM users u
+                WHERE u.id = ? AND (u.id = ? OR EXISTS (
+                    SELECT 1 FROM conversation_members mine
+                    WHERE mine.conversation_id = ? AND mine.user_id = ?
+                    AND (EXISTS (SELECT 1 FROM conversation_members cm
+                                 WHERE cm.conversation_id = mine.conversation_id AND cm.user_id = u.id)
+                         OR EXISTS (SELECT 1 FROM messages m
+                                    WHERE m.conversation_id = mine.conversation_id AND m.sender_id = u.id))
+                ))
+                """;
+        try (Connection connection = dataSource.getConnection(); PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, userId);
+            statement.setLong(2, viewerId);
+            statement.setLong(3, conversationId);
+            statement.setLong(4, viewerId);
+            try (ResultSet result = statement.executeQuery()) {
+                return result.next() ? Optional.of(new UserAvatar(result.getBytes(1))) : Optional.empty();
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Could not load chat avatar", exception);
+        }
+    }
+
+    public record UserAvatar(byte[] image) { }
+
     public Optional<UserAccount> findByUsername(String username) {
         String sql = "SELECT id, username, password_hash, display_name, avatar_path, phone_number FROM users WHERE username = ?";
         try (Connection connection = dataSource.getConnection();

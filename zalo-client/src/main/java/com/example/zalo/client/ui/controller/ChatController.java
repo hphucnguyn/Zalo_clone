@@ -107,12 +107,14 @@ public final class ChatController {
         this.statusLabel = statusLabel;
         messagesView.setItems(visibleMessages);
         messagesView.setCellFactory(ignored -> new MessageCell(chatClient::status, currentUser.id(),
-                this::downloadFile, this::openFile, downloadedFiles::containsKey, this::showMedia, this::loadPreview));
+                this::downloadFile, this::openFile, downloadedFiles::containsKey, this::showMedia, this::loadPreview,
+                chatClient.avatars()));
         sendButton.setDisable(true);
         loadOlderButton.setDisable(true);
         chatClient.addMessageConsumer(this::receiveMessage);
         chatClient.addStatusConsumer(() -> UiThread.run(() -> refreshMessageCells(MessageCell::refreshStatus)));
         chatClient.addPresenceConsumer(ignored -> UiThread.run(this::refreshConversationHeader));
+        chatClient.avatars().onChange(() -> UiThread.run(() -> refreshMessageCells(MessageCell::refreshAvatar)));
     }
 
     private void refreshMessageCells(Consumer<MessageCell> refresh) {

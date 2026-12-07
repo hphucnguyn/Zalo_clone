@@ -274,7 +274,7 @@ public final class MainController {
     @FXML
     public void openProfile() {
         Stage stage = (Stage) welcomeLabel.getScene().getWindow();
-        ProfileDialog.show(stage, currentUser, onLogout);
+        ProfileDialog.show(stage, currentUser, onLogout, chatClient.avatars());
     }
 
     private void setActiveNav(StackPane targetBtn) {

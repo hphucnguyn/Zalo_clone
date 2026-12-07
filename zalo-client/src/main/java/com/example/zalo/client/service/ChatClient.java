@@ -33,6 +33,7 @@ public final class ChatClient implements AutoCloseable {
 
     private final TcpClient tcpClient;
     private final AttachmentClient attachments;
+    private final AvatarClient avatars;
     private final ConcurrentMap<String, CompletableFuture<ConversationDto>> pendingDirects = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, CompletableFuture<HistoryPage>> pendingHistory = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, CompletableFuture<ConversationDto>> pendingGroups = new ConcurrentHashMap<>();
@@ -63,10 +64,15 @@ public final class ChatClient implements AutoCloseable {
         tcpClient.addPacketConsumer(this::handlePacket);
         tcpClient.addDisconnectConsumer(this::handleDisconnect);
         this.attachments = new AttachmentClient(tcpClient, downloadDirectory, uploadChunkBytes);
+        this.avatars = new AvatarClient(tcpClient);
     }
 
     public AttachmentClient attachments() {
         return attachments;
+    }
+
+    public AvatarClient avatars() {
+        return avatars;
     }
 
     @Override

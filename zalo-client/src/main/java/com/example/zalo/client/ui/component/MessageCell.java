@@ -4,6 +4,7 @@ import com.example.zalo.common.model.MessageDto;
 import com.example.zalo.common.model.MessageStatus;
 import com.example.zalo.common.model.AttachmentKind;
 import com.example.zalo.client.util.UiThread;
+import com.example.zalo.client.service.AvatarClient;
 import javafx.geometry.Bounds;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -17,7 +18,6 @@ import javafx.scene.image.ImageView;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
-import javafx.scene.shape.Circle;
 
 import java.time.Instant;
 import java.time.LocalDate;
@@ -56,12 +56,15 @@ public final class MessageCell extends ListCell<MessageDto> {
     private final LongPredicate isDownloaded;
     private final Consumer<MessageDto> showMedia;
     private final Function<MessageDto, CompletableFuture<Image>> previewProvider;
+    private final AvatarClient avatars;
     private Node messageBubble;
+    private AvatarView senderAvatar;
     private Label sentFooter;
 
     public MessageCell(Function<Long, MessageStatus> statusProvider, long currentUserId,
                        Consumer<MessageDto> downloadFile, Consumer<MessageDto> openFile, LongPredicate isDownloaded,
-                       Consumer<MessageDto> showMedia, Function<MessageDto, CompletableFuture<Image>> previewProvider) {
+                       Consumer<MessageDto> showMedia, Function<MessageDto, CompletableFuture<Image>> previewProvider,
+                       AvatarClient avatars) {
         this.statusProvider  = statusProvider;
         this.currentUserId   = currentUserId;
         this.downloadFile = downloadFile;
@@ -69,6 +72,7 @@ public final class MessageCell extends ListCell<MessageDto> {
         this.isDownloaded = isDownloaded;
         this.showMedia = showMedia;
         this.previewProvider = previewProvider;
+        this.avatars = avatars;
         getStyleClass().add("chat-message-cell");
         // Remove default list-cell chrome
         setStyle("-fx-background-color: transparent; -fx-padding: 2 16;");
@@ -79,6 +83,7 @@ public final class MessageCell extends ListCell<MessageDto> {
         super.updateItem(msg, empty);
         setText(null);
         messageBubble = null;
+        senderAvatar = null;
         sentFooter = null;
         if (empty || msg == null) {
             setGraphic(null);
@@ -86,6 +91,7 @@ public final class MessageCell extends ListCell<MessageDto> {
         }
 
         HBox row = msg.senderId() == currentUserId ? buildSentRow(msg) : buildReceivedRow(msg);
+        row.setId("message-row-" + msg.id());
         LocalDate date = dayOf(msg);
         int index = getIndex();
         LocalDate previousDay = index > 0 && index < getListView().getItems().size()
@@ -150,7 +156,7 @@ public final class MessageCell extends ListCell<MessageDto> {
         sentFooter.setTooltip(new Tooltip());
         refreshStatus();
 
-        VBox bubble = new VBox(4, content, sentFooter);
+        VBox bubble = new VBox(4, senderName(msg), content, sentFooter);
         bubble.setStyle("""
             -fx-background-color: #dcf1ff;
             -fx-background-radius: 16 4 16 16;
@@ -159,8 +165,8 @@ public final class MessageCell extends ListCell<MessageDto> {
         bubble.setMaxWidth(400);
 
         messageBubble = bubble;
-        HBox row = new HBox(bubble);
-        row.setAlignment(Pos.CENTER_RIGHT);
+        HBox row = new HBox(10, bubble, avatar(msg));
+        row.setAlignment(Pos.BOTTOM_RIGHT);
         HBox.setMargin(bubble, new Insets(2, 0, 2, 60));
         return row;
     }
@@ -168,30 +174,12 @@ public final class MessageCell extends ListCell<MessageDto> {
     // ── Received bubble (left-aligned with avatar) ───────────────────────────
 
     private HBox buildReceivedRow(MessageDto msg) {
-        // Mini avatar circle
-        String avatarColor = AVATAR_COLORS[(int) (Math.abs(msg.senderId()) % AVATAR_COLORS.length)];
-        String initial = msg.senderName().isEmpty()
-                ? "?"
-                : String.valueOf(msg.senderName().charAt(0)).toUpperCase();
-
-        Circle circle = new Circle(16);
-        circle.setStyle("-fx-fill: " + avatarColor + ";");
-        Label initLabel = new Label(initial);
-        initLabel.setStyle("-fx-font-size: 12px; -fx-font-weight: bold; -fx-text-fill: white;");
-        StackPane avatar = new StackPane(circle, initLabel);
-        avatar.setMinSize(32, 32);
-        avatar.setMaxSize(32, 32);
-
-        // Sender name + content
-        Label senderName = new Label(msg.senderName());
-        senderName.setStyle("-fx-font-size: 11px; -fx-font-weight: bold; -fx-text-fill: " + avatarColor + ";");
-
         Node content = messageContent(msg);
 
         Label footer = new Label(TIME_FMT.format(Instant.ofEpochMilli(msg.sentAt())));
         footer.setStyle("-fx-font-size: 10px; -fx-text-fill: #aaa;");
 
-        VBox bubble = new VBox(3, senderName, content, footer);
+        VBox bubble = new VBox(3, senderName(msg), content, footer);
         bubble.setStyle("""
             -fx-background-color: white;
             -fx-background-radius: 4 16 16 16;
@@ -201,10 +189,33 @@ public final class MessageCell extends ListCell<MessageDto> {
         bubble.setMaxWidth(400);
 
         messageBubble = bubble;
-        HBox row = new HBox(10, avatar, bubble);
+        HBox row = new HBox(10, avatar(msg), bubble);
         row.setAlignment(Pos.BOTTOM_LEFT);
         HBox.setMargin(bubble, new Insets(2, 60, 2, 0));
         return row;
+    }
+
+    private static String senderColor(MessageDto message) {
+        return AVATAR_COLORS[Math.floorMod(message.senderId(), AVATAR_COLORS.length)];
+    }
+
+    private static Label senderName(MessageDto message) {
+        Label name = new Label(message.senderName());
+        name.setId("message-sender-" + message.id());
+        name.setStyle("-fx-font-size: 11px; -fx-font-weight: bold; -fx-text-fill: " + senderColor(message) + ";");
+        return name;
+    }
+
+    private AvatarView avatar(MessageDto message) {
+        senderAvatar = new AvatarView(message.senderName(), senderColor(message), 32);
+        senderAvatar.setId("message-avatar-" + message.id());
+        refreshAvatar();
+        return senderAvatar;
+    }
+
+    public void refreshAvatar() {
+        MessageDto message = getItem();
+        if (senderAvatar != null && message != null) senderAvatar.show(avatars.image(message.senderId(), message.conversationId()));
     }
 
     private Node messageContent(MessageDto message) {

@@ -12,6 +12,7 @@ import com.example.zalo.server.handler.AttachmentHandler;
 import com.example.zalo.server.handler.HistoryHandler;
 import com.example.zalo.server.handler.MarkSeenHandler;
 import com.example.zalo.server.handler.ReceiptsHandler;
+import com.example.zalo.server.handler.AvatarHandler;
 import com.example.zalo.server.handler.GroupHandler;
 import com.example.zalo.server.handler.FriendHandler;
 import com.example.zalo.server.repository.FriendRepository;
@@ -113,10 +114,13 @@ public final class ChatServer implements AutoCloseable {
                     .register(MessageType.RECEIPTS_REQUEST, new ReceiptsHandler(messageService, packetWriter))
                     .register(MessageType.MARK_SEEN, new MarkSeenHandler(messageService, sessionRegistry, packetWriter));
             if (presenceConversationRepository != null && userRepository != null) {
+                AvatarHandler avatarHandler = new AvatarHandler(userRepository, presenceConversationRepository, sessionRegistry, packetWriter);
                 GroupHandler groupHandler = new GroupHandler(
                         new GroupService(presenceConversationRepository, userRepository),
                         presenceConversationRepository, sessionRegistry, packetWriter);
-                packetDispatcher.register(MessageType.CREATE_GROUP, groupHandler)
+                packetDispatcher.register(MessageType.AVATAR_GET, avatarHandler)
+                        .register(MessageType.AVATAR_SET, avatarHandler)
+                        .register(MessageType.CREATE_GROUP, groupHandler)
                         .register(MessageType.ADD_MEMBER, groupHandler)
                         .register(MessageType.REMOVE_MEMBER, groupHandler)
                         .register(MessageType.LEAVE_GROUP, groupHandler);
