@@ -20,7 +20,8 @@ public record ClientConfig(
         int cacheMaxMessagesPerConversation,
         String windowTitle,
         Path downloadDirectory,
-        int uploadChunkBytes) {
+        int uploadChunkBytes,
+        int heartbeatIntervalSeconds) {
 
     public static ClientConfig load() {
         try (InputStream input = ClientConfig.class.getClassLoader().getResourceAsStream("client.properties")) {
@@ -49,7 +50,8 @@ public record ClientConfig(
                 positiveInt(properties, "cache.maxMessagesPerConversation"),
                 required(properties, "ui.title"),
                 Path.of(properties.getProperty("download.dir", "downloads").trim()),
-                Integer.parseInt(properties.getProperty("upload.chunkBytes", "32768").trim()));
+                Integer.parseInt(properties.getProperty("upload.chunkBytes", "32768").trim()),
+                positiveInt(properties.getProperty("heartbeat.intervalSeconds", "30"), "heartbeat.intervalSeconds"));
     }
 
     private static Path locateCertificate(Path configuredPath) {
@@ -69,12 +71,16 @@ public record ClientConfig(
     }
 
     private static int positiveInt(Properties properties, String key) {
+        return positiveInt(required(properties, key), key);
+    }
+
+    private static int positiveInt(String value, String key) {
         try {
-            int value = Integer.parseInt(required(properties, key));
-            if (value <= 0) {
+            int parsed = Integer.parseInt(value.trim());
+            if (parsed <= 0) {
                 throw new IllegalArgumentException("Property must be positive: " + key);
             }
-            return value;
+            return parsed;
         } catch (NumberFormatException exception) {
             throw new IllegalArgumentException("Property must be an integer: " + key, exception);
         }

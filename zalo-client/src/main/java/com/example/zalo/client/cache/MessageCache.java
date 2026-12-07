@@ -3,6 +3,7 @@ package com.example.zalo.client.cache;
 import com.example.zalo.common.model.ConversationDto;
 import com.example.zalo.common.model.AttachmentDto;
 import com.example.zalo.common.model.MessageDto;
+import com.example.zalo.common.model.MessageStatus;
 import com.example.zalo.common.model.UserDto;
 import com.example.zalo.common.util.JsonUtil;
 
@@ -18,6 +19,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -25,6 +28,7 @@ import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.LongFunction;
 
 /** Per-account SQLite replica of chat history. Every operation runs on one background thread. */
 public final class MessageCache implements AutoCloseable {
@@ -145,14 +149,24 @@ public final class MessageCache implements AutoCloseable {
     }
 
     public CompletableFuture<Void> saveMessages(List<MessageDto> messages) {
-        return saveMessages(messages, 0, -1);
+        return saveMessages(messages, ignored -> MessageStatus.SENT);
+    }
+
+    public CompletableFuture<Void> saveMessages(List<MessageDto> messages, LongFunction<MessageStatus> statuses) {
+        return saveMessages(messages, 0, -1, statuses);
     }
 
     public CompletableFuture<Void> saveHistoryPage(long conversationId, List<MessageDto> messages, long checkpoint) {
-        return saveMessages(messages, conversationId, checkpoint);
+        return saveHistoryPage(conversationId, messages, checkpoint, ignored -> MessageStatus.SENT);
     }
 
-    private CompletableFuture<Void> saveMessages(List<MessageDto> messages, long conversationId, long checkpoint) {
+    public CompletableFuture<Void> saveHistoryPage(long conversationId, List<MessageDto> messages, long checkpoint,
+                                                    LongFunction<MessageStatus> statuses) {
+        return saveMessages(messages, conversationId, checkpoint, statuses);
+    }
+
+    private CompletableFuture<Void> saveMessages(List<MessageDto> messages, long conversationId, long checkpoint,
+                                                 LongFunction<MessageStatus> statuses) {
         List<MessageDto> copy = List.copyOf(messages);
         return submit(() -> {
             if (copy.isEmpty() && checkpoint < 0) {
@@ -163,8 +177,11 @@ public final class MessageCache implements AutoCloseable {
                 try (PreparedStatement insert = connection.prepareStatement("""
                         INSERT INTO cached_messages (id, conversation_id, sender_id, sender_name, message_type, content,
                             attachment_json, status, sent_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, 'SENT', ?)
-                        ON CONFLICT(id) DO NOTHING
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(id) DO UPDATE SET status = CASE
+                            WHEN cached_messages.status = 'SEEN' OR excluded.status = 'SEEN' THEN 'SEEN'
+                            ELSE 'DELIVERED'
+                        END WHERE excluded.status <> 'SENT'
                         """);
                      PreparedStatement sync = connection.prepareStatement("""
                         INSERT INTO sync_state (conversation_id, last_message_id) VALUES (?, ?)
@@ -179,7 +196,8 @@ public final class MessageCache implements AutoCloseable {
                         insert.setString(5, attachment == null ? "TEXT" : attachment.kind().name());
                         insert.setString(6, message.content());
                         insert.setString(7, attachment == null ? null : JsonUtil.valueToTree(attachment).toString());
-                        insert.setLong(8, message.sentAt());
+                        insert.setString(8, statuses.apply(message.id()).name());
+                        insert.setLong(9, message.sentAt());
                         insert.addBatch();
                         sync.setLong(1, message.conversationId());
                         sync.setLong(2, message.id());
@@ -205,6 +223,40 @@ public final class MessageCache implements AutoCloseable {
                 }
             }
             return null;
+        });
+    }
+
+    public CompletableFuture<Void> saveStatuses(Map<Long, MessageStatus> statuses) {
+        Map<Long, MessageStatus> copy = Map.copyOf(statuses);
+        return submit(() -> {
+            try (Connection connection = connect(); PreparedStatement update = connection.prepareStatement("""
+                    UPDATE cached_messages SET status = ?
+                    WHERE id = ? AND (status = 'SENT' OR (status = 'DELIVERED' AND ? = 'SEEN'))
+                    """)) {
+                for (var receipt : copy.entrySet()) {
+                    update.setString(1, receipt.getValue().name());
+                    update.setLong(2, receipt.getKey());
+                    update.setString(3, receipt.getValue().name());
+                    update.addBatch();
+                }
+                update.executeBatch();
+                return null;
+            }
+        });
+    }
+
+    public CompletableFuture<Map<Long, MessageStatus>> loadStatuses(long conversationId) {
+        return submit(() -> {
+            try (Connection connection = connect(); PreparedStatement select = connection.prepareStatement("""
+                    SELECT id, status FROM cached_messages WHERE conversation_id = ? AND status IN ('DELIVERED', 'SEEN')
+                    """)) {
+                select.setLong(1, conversationId);
+                try (ResultSet rows = select.executeQuery()) {
+                    Map<Long, MessageStatus> statuses = new HashMap<>();
+                    while (rows.next()) statuses.put(rows.getLong(1), MessageStatus.valueOf(rows.getString(2)));
+                    return statuses;
+                }
+            }
         });
     }
 

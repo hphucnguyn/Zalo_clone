@@ -16,6 +16,7 @@ final class ReceiptNotifier {
     }
 
     static void notifySender(MessageService.ReceiptUpdate update, SessionRegistry sessions, PacketWriter writer) {
+        if (update == null) return;
         Packet packet = Packet.of(MessageType.MESSAGE_STATUS, null, Map.of(
                 "messageId", update.messageId(),
                 "conversationId", update.conversationId(),

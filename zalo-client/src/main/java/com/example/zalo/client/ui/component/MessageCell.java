@@ -4,12 +4,14 @@ import com.example.zalo.common.model.MessageDto;
 import com.example.zalo.common.model.MessageStatus;
 import com.example.zalo.common.model.AttachmentKind;
 import com.example.zalo.client.util.UiThread;
+import javafx.geometry.Bounds;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
+import javafx.scene.control.Tooltip;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.HBox;
@@ -52,6 +54,8 @@ public final class MessageCell extends ListCell<MessageDto> {
     private final LongPredicate isDownloaded;
     private final Consumer<MessageDto> showMedia;
     private final Function<MessageDto, CompletableFuture<Image>> previewProvider;
+    private Node messageBubble;
+    private Label sentFooter;
 
     public MessageCell(Function<Long, MessageStatus> statusProvider, long currentUserId,
                        Consumer<MessageDto> downloadFile, Consumer<MessageDto> openFile, LongPredicate isDownloaded,
@@ -63,6 +67,7 @@ public final class MessageCell extends ListCell<MessageDto> {
         this.isDownloaded = isDownloaded;
         this.showMedia = showMedia;
         this.previewProvider = previewProvider;
+        getStyleClass().add("chat-message-cell");
         // Remove default list-cell chrome
         setStyle("-fx-background-color: transparent; -fx-padding: 2 16;");
     }
@@ -71,6 +76,8 @@ public final class MessageCell extends ListCell<MessageDto> {
     protected void updateItem(MessageDto msg, boolean empty) {
         super.updateItem(msg, empty);
         setText(null);
+        messageBubble = null;
+        sentFooter = null;
         if (empty || msg == null) {
             setGraphic(null);
             return;
@@ -82,23 +89,45 @@ public final class MessageCell extends ListCell<MessageDto> {
 
     // ── Sent bubble (right-aligned) ──────────────────────────────────────────
 
-    private HBox buildSentRow(MessageDto msg) {
+    public MessageDto renderedIn(Bounds viewport) {
+        if (isEmpty() || !isVisible() || messageBubble == null || messageBubble.getScene() == null) return null;
+        Bounds bounds = messageBubble.localToScene(messageBubble.getBoundsInLocal());
+        double visibleHeight = Math.min(bounds.getMaxY(), viewport.getMaxY()) - Math.max(bounds.getMinY(), viewport.getMinY());
+        return bounds.intersects(viewport) && visibleHeight >= Math.min(12, bounds.getHeight()) ? getItem() : null;
+    }
+
+    // ── Sent bubble (right-aligned) ──────────────────────────────────────────
+
+    public void refreshStatus() {
+        MessageDto msg = getItem();
+        if (sentFooter == null || msg == null) return;
         MessageStatus status = statusProvider.apply(msg.id());
-
-        Node content = messageContent(msg);
-
-        // Footer: time + status
         String statusTick = switch (status) {
             case SENT      -> "✓";
             case DELIVERED -> "✓✓";
             case SEEN      -> "✓✓";
         };
         String tickColor = (status == MessageStatus.SEEN) ? "#0068ff" : "#90a4ae";
-        Label footer = new Label(TIME_FMT.format(Instant.ofEpochMilli(msg.sentAt())) + "  " + statusTick);
-        footer.setStyle("-fx-font-size: 10px; -fx-text-fill: " + tickColor + ";");
-        footer.setAlignment(Pos.CENTER_RIGHT);
+        sentFooter.setText(TIME_FMT.format(Instant.ofEpochMilli(msg.sentAt())) + "  " + statusTick);
+        sentFooter.setStyle("-fx-font-size: 10px; -fx-text-fill: " + tickColor + ";");
+        String statusText = switch (status) {
+            case SENT -> "Đã gửi";
+            case DELIVERED -> "Đã nhận";
+            case SEEN -> "Đã xem";
+        };
+        sentFooter.setAccessibleText(statusText);
+        sentFooter.getTooltip().setText(statusText);
+    }
 
-        VBox bubble = new VBox(4, content, footer);
+    private HBox buildSentRow(MessageDto msg) {
+        Node content = messageContent(msg);
+        sentFooter = new Label();
+        sentFooter.setAlignment(Pos.CENTER_RIGHT);
+        sentFooter.setId("message-status-" + msg.id());
+        sentFooter.setTooltip(new Tooltip());
+        refreshStatus();
+
+        VBox bubble = new VBox(4, content, sentFooter);
         bubble.setStyle("""
             -fx-background-color: #dcf1ff;
             -fx-background-radius: 16 4 16 16;
@@ -106,6 +135,7 @@ public final class MessageCell extends ListCell<MessageDto> {
             """);
         bubble.setMaxWidth(400);
 
+        messageBubble = bubble;
         HBox row = new HBox(bubble);
         row.setAlignment(Pos.CENTER_RIGHT);
         HBox.setMargin(bubble, new Insets(2, 0, 2, 60));
@@ -147,6 +177,7 @@ public final class MessageCell extends ListCell<MessageDto> {
             """);
         bubble.setMaxWidth(400);
 
+        messageBubble = bubble;
         HBox row = new HBox(10, avatar, bubble);
         row.setAlignment(Pos.BOTTOM_LEFT);
         HBox.setMargin(bubble, new Insets(2, 60, 2, 0));

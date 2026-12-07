@@ -13,6 +13,8 @@ import java.util.Objects;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Map;
+import java.util.Set;
 
 /** Saves a message before it can be broadcast to any online session. */
 public final class MessageService {
@@ -73,7 +75,7 @@ public final class MessageService {
         if (senderId == recipientId || !conversationRepository.isMember(conversationId, recipientId)) {
             throw new UnauthorizedConversationException();
         }
-        if (receiptRepository != null) receiptRepository.markDelivered(messageId, recipientId, TimeUtil.nowEpochMillis());
+        if (receiptRepository != null && !receiptRepository.markDelivered(messageId, recipientId, TimeUtil.nowEpochMillis())) return null;
         return new ReceiptUpdate(messageId, conversationId, senderId, recipientId, MessageStatus.DELIVERED);
     }
 
@@ -87,8 +89,23 @@ public final class MessageService {
         if (senderId == recipientId || !conversationRepository.isMember(conversationId, recipientId)) {
             throw new UnauthorizedConversationException();
         }
-        if (receiptRepository != null) receiptRepository.markSeen(messageId, recipientId, TimeUtil.nowEpochMillis());
+        if (receiptRepository != null && !receiptRepository.markSeen(messageId, recipientId, TimeUtil.nowEpochMillis())) return null;
         return new ReceiptUpdate(messageId, conversationId, senderId, recipientId, MessageStatus.SEEN);
+    }
+
+    public List<ReceiptUpdate> markHistoryDelivered(long conversationId, long recipientId, List<MessageDto> page) {
+        if (receiptRepository == null) return List.of();
+        List<Long> incoming = page.stream().filter(message -> message.senderId() != recipientId).map(MessageDto::id).toList();
+        if (incoming.isEmpty()) return List.of();
+        Set<Long> changed = receiptRepository.markHistoryDelivered(conversationId, recipientId, incoming, TimeUtil.nowEpochMillis());
+        return page.stream().filter(message -> changed.contains(message.id())).map(message ->
+                new ReceiptUpdate(message.id(), conversationId, message.senderId(), recipientId, MessageStatus.DELIVERED)).toList();
+    }
+
+    public Map<Long, MessageStatus> senderStatuses(long conversationId, long senderId, List<Long> messageIds) {
+        requireMember(conversationId, senderId);
+        if (receiptRepository == null || messageIds.isEmpty()) return Map.of();
+        return receiptRepository.findSenderStatuses(conversationId, senderId, messageIds);
     }
 
     public HistoryPage history(UserDto user, long conversationId, long beforeId, long afterId, int requestedLimit) {

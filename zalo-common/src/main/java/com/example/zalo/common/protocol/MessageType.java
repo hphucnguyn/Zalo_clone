@@ -46,6 +46,8 @@ public enum MessageType {
     PRESENCE("presence"),
     MARK_SEEN("mark_seen"),
     MESSAGE_STATUS("message_status"),
+    RECEIPTS_REQUEST("receipts_request"),
+    RECEIPTS_LIST("receipts_list"),
     PING("ping"),
     PONG("pong"),
     ERROR("error"),

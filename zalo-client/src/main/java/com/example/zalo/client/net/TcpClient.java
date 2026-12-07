@@ -1,6 +1,7 @@
 package com.example.zalo.client.net;
 
 import com.example.zalo.common.protocol.Packet;
+import com.example.zalo.common.protocol.MessageType;
 import com.example.zalo.client.config.ClientConfig;
 import com.example.zalo.client.state.ConnectionState;
 
@@ -16,9 +17,13 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.Objects;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -29,10 +34,12 @@ public final class TcpClient implements AutoCloseable {
     private final SSLContext sslContext;
     private final AtomicReference<ConnectionState> state = new AtomicReference<>(ConnectionState.DISCONNECTED);
     private final ExecutorService receiveExecutor = Executors.newSingleThreadExecutor();
+    private final ScheduledExecutorService heartbeatExecutor = Executors.newSingleThreadScheduledExecutor();
     private final CopyOnWriteArrayList<Consumer<Packet>> packetConsumers = new CopyOnWriteArrayList<>();
     private final CopyOnWriteArrayList<Consumer<Throwable>> disconnectConsumers = new CopyOnWriteArrayList<>();
     private volatile SSLSocket socket;
     private volatile PacketSender packetSender;
+    private volatile ScheduledFuture<?> heartbeat;
 
     public TcpClient(ClientConfig config, SSLContext sslContext) {
         this.config = Objects.requireNonNull(config, "config must not be null");
@@ -88,9 +95,25 @@ public final class TcpClient implements AutoCloseable {
         return state.get();
     }
 
-    public void markAuthenticated() {
+    public synchronized void markAuthenticated() {
         if (!state.compareAndSet(ConnectionState.TLS_READY, ConnectionState.AUTHENTICATED)) {
             throw new IllegalStateException("TLS connection is not ready for authentication");
+        }
+        int interval = config.heartbeatIntervalSeconds();
+        heartbeat = heartbeatExecutor.scheduleWithFixedDelay(this::ping, interval, interval, TimeUnit.SECONDS);
+    }
+
+    private void ping() {
+        SSLSocket current = socket;
+        if (current == null || state.get() != ConnectionState.AUTHENTICATED) return;
+        try {
+            send(Packet.of(MessageType.PING, null, Map.of()));
+        } catch (IOException exception) {
+            try {
+                current.close();
+            } catch (IOException ignored) {
+                // Closing the socket lets the receive loop publish the disconnect.
+            }
         }
     }
 
@@ -119,6 +142,7 @@ public final class TcpClient implements AutoCloseable {
     }
 
     private void connectionClosed(Throwable cause) {
+        cancelHeartbeat();
         state.set(ConnectionState.DISCONNECTED);
         packetSender = null;
         SSLSocket currentSocket = socket;
@@ -137,6 +161,8 @@ public final class TcpClient implements AutoCloseable {
 
     @Override
     public synchronized void close() {
+        cancelHeartbeat();
+        heartbeatExecutor.shutdownNow();
         SSLSocket currentSocket = socket;
         socket = null;
         packetSender = null;
@@ -156,6 +182,7 @@ public final class TcpClient implements AutoCloseable {
     }
 
     private synchronized void closeForReconnect() {
+        cancelHeartbeat();
         SSLSocket currentSocket = socket;
         socket = null;
         packetSender = null;
@@ -166,5 +193,10 @@ public final class TcpClient implements AutoCloseable {
             } catch (IOException ignored) {
             }
         }
+    }
+
+    private void cancelHeartbeat() {
+        ScheduledFuture<?> active = heartbeat;
+        if (active != null) active.cancel(false);
     }
 }

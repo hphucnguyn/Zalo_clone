@@ -11,6 +11,7 @@ import com.example.zalo.server.handler.ChatHandler;
 import com.example.zalo.server.handler.AttachmentHandler;
 import com.example.zalo.server.handler.HistoryHandler;
 import com.example.zalo.server.handler.MarkSeenHandler;
+import com.example.zalo.server.handler.ReceiptsHandler;
 import com.example.zalo.server.handler.GroupHandler;
 import com.example.zalo.server.handler.FriendHandler;
 import com.example.zalo.server.repository.FriendRepository;
@@ -108,7 +109,8 @@ public final class ChatServer implements AutoCloseable {
                     .register(MessageType.FILE_CANCEL, attachmentHandler)
                     .register(MessageType.FILE_DOWNLOAD, attachmentHandler)
                     .register(MessageType.FILE_PREVIEW, attachmentHandler)
-                    .register(MessageType.HISTORY_REQUEST, new HistoryHandler(messageService, packetWriter))
+                    .register(MessageType.HISTORY_REQUEST, new HistoryHandler(messageService, packetWriter, sessionRegistry))
+                    .register(MessageType.RECEIPTS_REQUEST, new ReceiptsHandler(messageService, packetWriter))
                     .register(MessageType.MARK_SEEN, new MarkSeenHandler(messageService, sessionRegistry, packetWriter));
             if (presenceConversationRepository != null && userRepository != null) {
                 GroupHandler groupHandler = new GroupHandler(

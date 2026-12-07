@@ -9,6 +9,7 @@ import com.example.zalo.client.util.UiThread;
 import com.example.zalo.common.model.ConversationDto;
 import com.example.zalo.common.model.AttachmentKind;
 import com.example.zalo.common.model.MessageDto;
+import javafx.animation.AnimationTimer;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.scene.control.Button;
@@ -17,6 +18,7 @@ import javafx.scene.control.ListView;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.TextField;
 import javafx.scene.Scene;
+import javafx.scene.Node;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.HBox;
@@ -30,6 +32,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -72,6 +76,16 @@ public final class ChatController {
     };
 
     private final UserDto currentUser;
+    private final AnimationTimer renderedMessages = new AnimationTimer() {
+        private long lastCheck;
+
+        @Override
+        public void handle(long now) {
+            if (now - lastCheck < 150_000_000) return;
+            lastCheck = now;
+            markRenderedMessagesSeen();
+        }
+    };
 
     public ChatController(ChatClient chatClient, UserDto currentUser) {
         this.chatClient = chatClient;
@@ -97,8 +111,12 @@ public final class ChatController {
         sendButton.setDisable(true);
         loadOlderButton.setDisable(true);
         chatClient.addMessageConsumer(this::receiveMessage);
-        chatClient.addStatusConsumer(ignored -> UiThread.run(messagesView::refresh));
+        chatClient.addStatusConsumer(() -> UiThread.run(() -> refreshMessageCells(MessageCell::refreshStatus)));
         chatClient.addPresenceConsumer(ignored -> UiThread.run(this::refreshConversationHeader));
+    }
+
+    private void refreshMessageCells(Consumer<MessageCell> refresh) {
+        for (Node node : messagesView.lookupAll(".chat-message-cell")) refresh.accept((MessageCell) node);
     }
 
     public void bindMedia(VBox host, Button imageButton, Button videoButton, Button microphone) {
@@ -131,6 +149,7 @@ public final class ChatController {
         long selection = ++historySelection;
         closeMedia();
         activeConversation = conversation;
+        renderedMessages.start();
         refreshConversationHeader();
         visibleMessages.clear();
         sendButton.setDisable(false);
@@ -149,13 +168,13 @@ public final class ChatController {
                 refreshVisibleMessages(true);
                 if (syncError == null) {
                     updateOlderAvailability(conversation.id(), selection);
+                    chatClient.refreshReceipts(conversation.id());
                 } else {
                     statusLabel.setText("Không thể đồng bộ thêm tin nhắn. Đang hiển thị lịch sử đã tải.");
                 }
             }));
         }));
         messageField.requestFocus();
-        chatClient.messages(conversation.id()).forEach(chatClient::markSeen);
     }
 
     public void updateConversation(ConversationDto conversation) {
@@ -297,6 +316,7 @@ public final class ChatController {
     }
 
     public void closeMedia() {
+        renderedMessages.stop();
         if (fullImage != null) fullImage.close();
         if (inlinePlayer != null) inlinePlayer.close();
         if (voiceComposer != null) voiceComposer.close();
@@ -354,9 +374,27 @@ public final class ChatController {
             if (activeConversation != null && message.conversationId() == activeConversation.id()) {
                 refreshVisibleMessages(false);
                 messagesView.scrollTo(message);
-                chatClient.markSeen(message);
             }
         });
+    }
+
+    private void markRenderedMessagesSeen() {
+        if (activeConversation == null || visibleMessages.isEmpty() || messagesView.getScene() == null) return;
+        var window = messagesView.getScene().getWindow();
+        if (window == null || !window.isShowing() || (window instanceof Stage stage && stage.isIconified())) return;
+        for (Node parent = messagesView; parent != null; parent = parent.getParent()) {
+            if (!parent.isVisible()) return;
+        }
+        Node flow = messagesView.lookup(".clipped-container");
+        Node viewport = flow == null ? messagesView : flow;
+        var bounds = viewport.localToScene(viewport.getBoundsInLocal());
+        List<MessageDto> seen = new ArrayList<>();
+        for (Node node : messagesView.lookupAll(".chat-message-cell")) {
+            MessageDto message = ((MessageCell) node).renderedIn(bounds);
+            if (message != null && message.conversationId() == activeConversation.id()
+                    && message.senderId() != currentUser.id() && chatClient.needsSeenReceipt(message)) seen.add(message);
+        }
+        if (!seen.isEmpty()) CompletableFuture.runAsync(() -> seen.forEach(chatClient::markSeen));
     }
 
     public ConversationDto activeConversation() {

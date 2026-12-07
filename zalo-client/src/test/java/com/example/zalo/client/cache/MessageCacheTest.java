@@ -3,17 +3,37 @@ package com.example.zalo.client.cache;
 import com.example.zalo.common.model.ConversationDto;
 import com.example.zalo.common.model.AttachmentDto;
 import com.example.zalo.common.model.MessageDto;
+import com.example.zalo.common.model.MessageStatus;
 import com.example.zalo.common.model.UserDto;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class MessageCacheTest {
+
+    @Test
+    void restoresReceiptsWithoutDowngradingWhenHistoryIsSavedAgain() throws Exception {
+        Path directory = Files.createTempDirectory("zalo-cached-receipts-");
+        MessageDto first = new MessageDto(10, 7, 1, "An", "Tin đầu", 1_000);
+        MessageDto second = new MessageDto(11, 7, 1, "An", "Tin thứ hai", 2_000);
+        try (MessageCache cache = MessageCache.open(directory, "an", 100)) {
+            cache.saveMessages(List.of(first)).get(3, TimeUnit.SECONDS);
+            cache.saveStatuses(Map.of(10L, MessageStatus.SEEN)).get(3, TimeUnit.SECONDS);
+            cache.saveStatuses(Map.of(10L, MessageStatus.DELIVERED)).get(3, TimeUnit.SECONDS);
+            cache.saveMessages(List.of(first, second), id -> id == 11 ? MessageStatus.DELIVERED : MessageStatus.SENT)
+                    .get(3, TimeUnit.SECONDS);
+        }
+        try (MessageCache cache = MessageCache.open(directory, "an", 100)) {
+            assertEquals(Map.of(10L, MessageStatus.SEEN, 11L, MessageStatus.DELIVERED),
+                    cache.loadStatuses(7).get(3, TimeUnit.SECONDS));
+        }
+    }
 
     @Test
     void persistsDirectConversationCounterpartIdentity() throws Exception {

@@ -47,8 +47,9 @@ public final class ChatClient implements AutoCloseable {
     private final ConcurrentMap<Long, CompletableFuture<Long>> historySyncs = new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<Consumer<MessageDto>> messageConsumers = new CopyOnWriteArrayList<>();
     private final ConcurrentMap<Long, MessageStatus> statusesByMessage = new ConcurrentHashMap<>();
+    private final Set<Long> reportedSeen = ConcurrentHashMap.newKeySet();
     private final ConcurrentMap<Long, Boolean> presenceByUser = new ConcurrentHashMap<>();
-    private final CopyOnWriteArrayList<Consumer<Long>> statusConsumers = new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<Runnable> statusConsumers = new CopyOnWriteArrayList<>();
     private final CopyOnWriteArrayList<Consumer<Long>> presenceConsumers = new CopyOnWriteArrayList<>();
     private volatile MessageCache messageCache;
     private volatile UserDto currentUser;
@@ -107,6 +108,7 @@ public final class ChatClient implements AutoCloseable {
         return fetchHistory(conversationId, beforeId, -1, limit, false).thenApply(page -> {
             mergeMessages(page.messages());
             saveToCache(page.messages());
+            refreshReceipts(conversationId, page.messages());
             return page;
         });
     }
@@ -148,8 +150,9 @@ public final class ChatClient implements AutoCloseable {
         if (cache == null) {
             return CompletableFuture.completedFuture(messages(conversationId));
         }
-        return cache.loadRecent(conversationId, limit).thenApply(messages -> {
-            mergeMessages(messages);
+        return cache.loadRecent(conversationId, limit).thenCombine(cache.loadStatuses(conversationId), (cached, statuses) -> {
+            applyStatuses(statuses, false);
+            mergeMessages(cached);
             return this.messages(conversationId);
         });
     }
@@ -213,7 +216,7 @@ public final class ChatClient implements AutoCloseable {
         mergeMessages(messages);
         MessageCache cache = messageCache;
         CompletableFuture<Void> saved = cache == null ? CompletableFuture.completedFuture(null)
-                : cache.saveHistoryPage(conversationId, messages, checkpoint);
+                : cache.saveHistoryPage(conversationId, messages, checkpoint, this::status);
         return saved.thenRun(() -> historyCheckpoints.merge(conversationId, checkpoint, Math::max));
     }
 
@@ -236,7 +239,7 @@ public final class ChatClient implements AutoCloseable {
         return presenceByUser.getOrDefault(userId, false);
     }
 
-    public void addStatusConsumer(Consumer<Long> consumer) {
+    public void addStatusConsumer(Runnable consumer) {
         statusConsumers.add(consumer);
     }
 
@@ -254,14 +257,37 @@ public final class ChatClient implements AutoCloseable {
 
     public void markSeen(MessageDto message) {
         UserDto user = currentUser;
-        if (user == null || message.senderId() == user.id()) {
+        if (user == null || message.senderId() == user.id() || !reportedSeen.add(message.id())) {
             return;
         }
         try {
             tcpClient.send(Packet.of(MessageType.MARK_SEEN, UUID.randomUUID().toString(), Map.of(
                     "messageId", message.id(), "conversationId", message.conversationId())));
         } catch (IOException ignored) {
-            // Offline clients cannot update receipts; the next open chat can retry.
+            reportedSeen.remove(message.id());
+        }
+    }
+
+    public boolean needsSeenReceipt(MessageDto message) {
+        return tcpClient.state() == com.example.zalo.client.state.ConnectionState.AUTHENTICATED
+                && !reportedSeen.contains(message.id());
+    }
+
+    public void refreshReceipts(long conversationId) {
+        CompletableFuture.runAsync(() -> refreshReceipts(conversationId, messages(conversationId)));
+    }
+
+    private void refreshReceipts(long conversationId, List<MessageDto> messages) {
+        UserDto user = currentUser;
+        if (user == null) return;
+        List<Long> ids = messages.stream().filter(message -> message.senderId() == user.id()).map(MessageDto::id).toList();
+        for (int from = 0; from < ids.size(); from += 100) {
+            try {
+                tcpClient.send(Packet.of(MessageType.RECEIPTS_REQUEST, UUID.randomUUID().toString(), Map.of(
+                        "conversationId", conversationId, "messageIds", ids.subList(from, Math.min(from + 100, ids.size())))));
+            } catch (IOException ignored) {
+                return;
+            }
         }
     }
 
@@ -362,12 +388,15 @@ public final class ChatClient implements AutoCloseable {
             long messageId = packet.data().path("messageId").asLong(-1);
             if (messageId > 0) {
                 MessageStatus status = MessageStatus.valueOf(packet.data().path("status").asText("SENT"));
-                statusesByMessage.merge(messageId, status,
-                        (previous, next) -> next.ordinal() > previous.ordinal() ? next : previous);
-                for (Consumer<Long> consumer : statusConsumers) {
-                    consumer.accept(messageId);
-                }
+                applyStatuses(Map.of(messageId, status), true);
             }
+            return;
+        }
+        if (packet.type() == MessageType.RECEIPTS_LIST) {
+            Map<Long, MessageStatus> received = new HashMap<>();
+            packet.data().path("statuses").fields().forEachRemaining(entry ->
+                    received.put(Long.parseLong(entry.getKey()), MessageStatus.valueOf(entry.getValue().asText())));
+            applyStatuses(received, true);
             return;
         }
         if (packet.type() == MessageType.PRESENCE) {
@@ -401,6 +430,10 @@ public final class ChatClient implements AutoCloseable {
 
     private void handleDisconnect(Throwable cause) {
         IOException disconnected = new IOException("Disconnected from server", cause);
+        List<Long> onlineUsers = presenceByUser.entrySet().stream().filter(Map.Entry::getValue).map(Map.Entry::getKey).toList();
+        presenceByUser.clear();
+        reportedSeen.clear();
+        onlineUsers.forEach(id -> presenceConsumers.forEach(consumer -> consumer.accept(id)));
         pendingDirects.forEach((id, future) -> future.completeExceptionally(disconnected));
         pendingDirects.clear();
         pendingHistory.forEach((id, future) -> future.completeExceptionally(disconnected));
@@ -427,8 +460,22 @@ public final class ChatClient implements AutoCloseable {
     private void saveToCache(List<MessageDto> messages) {
         MessageCache cache = messageCache;
         if (cache != null && !messages.isEmpty()) {
-            cache.saveMessages(messages).exceptionally(ignored -> null);
+            cache.saveMessages(messages, this::status).exceptionally(ignored -> null);
         }
+    }
+
+    private void applyStatuses(Map<Long, MessageStatus> updates, boolean persist) {
+        Map<Long, MessageStatus> advanced = new HashMap<>();
+        updates.forEach((id, status) -> statusesByMessage.compute(id, (key, previous) -> {
+            MessageStatus current = previous == null ? MessageStatus.SENT : previous;
+            if (status.ordinal() <= current.ordinal()) return previous;
+            advanced.put(id, status);
+            return status;
+        }));
+        if (advanced.isEmpty()) return;
+        MessageCache cache = messageCache;
+        if (persist && cache != null) cache.saveStatuses(advanced).exceptionally(ignored -> null);
+        statusConsumers.forEach(Runnable::run);
     }
 
     private void notifyMessageConsumers(MessageDto message) {
