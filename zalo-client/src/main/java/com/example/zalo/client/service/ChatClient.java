@@ -13,13 +13,16 @@ import com.example.zalo.common.util.JsonUtil;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.HashSet;
 import java.util.HashMap;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 
 /** Client-side protocol facade for direct conversations and realtime messages. */
 public final class ChatClient {
@@ -28,6 +31,12 @@ public final class ChatClient {
     private final ConcurrentMap<String, CompletableFuture<ConversationDto>> pendingDirects = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, CompletableFuture<HistoryPage>> pendingHistory = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, CompletableFuture<ConversationDto>> pendingGroups = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, CompletableFuture<List<ConversationDto>>> pendingLists = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, CompletableFuture<Void>> pendingMembershipChanges = new ConcurrentHashMap<>();
+    private final Set<Long> knownConversations = new HashSet<>();
+    private final Set<Long> discoveringConversations = new HashSet<>();
+    private final CopyOnWriteArrayList<Consumer<List<ConversationDto>>> conversationConsumers = new CopyOnWriteArrayList<>();
+    private final CopyOnWriteArrayList<BiConsumer<Long, String>> systemConsumers = new CopyOnWriteArrayList<>();
     private final ConcurrentMap<Long, CopyOnWriteArrayList<MessageDto>> messagesByConversation = new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<Consumer<MessageDto>> messageConsumers = new CopyOnWriteArrayList<>();
     private final ConcurrentMap<Long, MessageStatus> statusesByMessage = new ConcurrentHashMap<>();
@@ -44,22 +53,7 @@ public final class ChatClient {
     }
 
     public CompletableFuture<ConversationDto> openDirect(String username) {
-        String requestId = UUID.randomUUID().toString();
-        CompletableFuture<ConversationDto> future = new CompletableFuture<>();
-        pendingDirects.put(requestId, future);
-        try {
-            tcpClient.send(Packet.of(MessageType.OPEN_DIRECT, requestId, Map.of("username", username)));
-        } catch (IOException exception) {
-            pendingDirects.remove(requestId);
-            future.completeExceptionally(exception);
-        }
-        return future.thenApply(conversation -> {
-            MessageCache cache = messageCache;
-            if (cache != null) {
-                cache.saveConversation(conversation).exceptionally(ignored -> null);
-            }
-            return conversation;
-        });
+        return request(MessageType.OPEN_DIRECT, Map.of("username", username), pendingDirects);
     }
 
     public void sendText(long conversationId, String content) throws IOException {
@@ -69,31 +63,26 @@ public final class ChatClient {
     }
 
     public CompletableFuture<ConversationDto> createGroup(String name) {
-        String requestId = UUID.randomUUID().toString();
-        CompletableFuture<ConversationDto> future = new CompletableFuture<>();
-        pendingGroups.put(requestId, future);
-        try {
-            tcpClient.send(Packet.of(MessageType.CREATE_GROUP, requestId, Map.of("name", name)));
-        } catch (IOException exception) {
-            pendingGroups.remove(requestId);
-            future.completeExceptionally(exception);
-        }
-        return future;
+        return request(MessageType.CREATE_GROUP, Map.of("name", name), pendingGroups);
     }
 
-    public void addMember(long conversationId, String username) throws IOException {
-        tcpClient.send(Packet.of(MessageType.ADD_MEMBER, UUID.randomUUID().toString(), Map.of(
-                "conversationId", conversationId, "username", username)));
+    public CompletableFuture<Void> addMember(long conversationId, String username) {
+        return request(MessageType.ADD_MEMBER, Map.of("conversationId", conversationId, "username", username), pendingMembershipChanges);
     }
 
-    public void leaveGroup(long conversationId) throws IOException {
-        tcpClient.send(Packet.of(MessageType.LEAVE_GROUP, UUID.randomUUID().toString(), Map.of("conversationId", conversationId)));
+    public CompletableFuture<Void> removeMember(long conversationId, long userId) {
+        return request(MessageType.REMOVE_MEMBER, Map.of("conversationId", conversationId, "userId", userId), pendingMembershipChanges);
+    }
+
+    public CompletableFuture<Void> leaveGroup(long conversationId) {
+        return request(MessageType.LEAVE_GROUP, Map.of("conversationId", conversationId), pendingMembershipChanges);
+    }
+
+    public CompletableFuture<List<ConversationDto>> refreshConversations() {
+        return request(MessageType.LIST_CONVERSATIONS, Map.of(), pendingLists);
     }
 
     public CompletableFuture<HistoryPage> requestHistory(long conversationId, long beforeId, long afterId, int limit) {
-        String requestId = UUID.randomUUID().toString();
-        CompletableFuture<HistoryPage> future = new CompletableFuture<>();
-        pendingHistory.put(requestId, future);
         Map<String, Object> data = new HashMap<>();
         data.put("conversationId", conversationId);
         data.put("limit", limit);
@@ -103,10 +92,18 @@ public final class ChatClient {
         if (afterId > 0) {
             data.put("afterId", afterId);
         }
+        return request(MessageType.HISTORY_REQUEST, data, pendingHistory);
+    }
+
+    private <T> CompletableFuture<T> request(MessageType type, Map<String, ?> data,
+                                              ConcurrentMap<String, CompletableFuture<T>> pending) {
+        String requestId = UUID.randomUUID().toString();
+        CompletableFuture<T> future = new CompletableFuture<>();
+        pending.put(requestId, future);
         try {
-            tcpClient.send(Packet.of(MessageType.HISTORY_REQUEST, requestId, data));
+            tcpClient.send(Packet.of(type, requestId, data));
         } catch (IOException exception) {
-            pendingHistory.remove(requestId);
+            pending.remove(requestId);
             future.completeExceptionally(exception);
         }
         return future;
@@ -175,6 +172,14 @@ public final class ChatClient {
         presenceConsumers.add(consumer);
     }
 
+    public void addConversationConsumer(Consumer<List<ConversationDto>> consumer) {
+        conversationConsumers.add(consumer);
+    }
+
+    public void addSystemConsumer(BiConsumer<Long, String> consumer) {
+        systemConsumers.add(consumer);
+    }
+
     public void markSeen(MessageDto message) {
         UserDto user = currentUser;
         if (user == null || message.senderId() == user.id()) {
@@ -237,6 +242,10 @@ public final class ChatClient {
             }
             CompletableFuture<ConversationDto> group = pendingGroups.remove(packet.requestId());
             if (group != null) group.completeExceptionally(error);
+            CompletableFuture<List<ConversationDto>> list = pendingLists.remove(packet.requestId());
+            if (list != null) list.completeExceptionally(error);
+            CompletableFuture<Void> membership = pendingMembershipChanges.remove(packet.requestId());
+            if (membership != null) membership.completeExceptionally(error);
             return;
         }
         if (packet.type() == MessageType.DIRECT_OPENED) {
@@ -248,12 +257,39 @@ public final class ChatClient {
                 pending.completeExceptionally(new IOException(packet.data().path("message").asText("Không thể mở hội thoại.")));
                 return;
             }
-            pending.complete(JsonUtil.treeToValue(packet.data().path("conversation"), ConversationDto.class));
+            pending.complete(saveConversation(packet));
             return;
         }
         if (packet.type() == MessageType.GROUP_CREATED) {
             CompletableFuture<ConversationDto> pending = pendingGroups.remove(packet.requestId());
-            if (pending != null) pending.complete(JsonUtil.treeToValue(packet.data().path("conversation"), ConversationDto.class));
+            if (pending != null) pending.complete(saveConversation(packet));
+            return;
+        }
+        if (packet.type() == MessageType.CONVERSATIONS_LIST) {
+            CompletableFuture<List<ConversationDto>> pending = pendingLists.remove(packet.requestId());
+            if (pending == null) return;
+            List<ConversationDto> conversations = List.of(JsonUtil.treeToValue(
+                    packet.data().path("conversations"), ConversationDto[].class));
+            knownConversations.clear();
+            conversations.forEach(conversation -> knownConversations.add(conversation.id()));
+            MessageCache cache = messageCache;
+            if (cache != null) cache.replaceConversations(conversations);
+            conversationConsumers.forEach(consumer -> consumer.accept(conversations));
+            pending.complete(conversations);
+            return;
+        }
+        if (packet.type() == MessageType.CONVERSATION_UPDATED) {
+            refreshConversations();
+            if (packet.requestId() != null) {
+                CompletableFuture<Void> pending = pendingMembershipChanges.remove(packet.requestId());
+                if (pending != null) pending.complete(null);
+            }
+            return;
+        }
+        if (packet.type() == MessageType.SYSTEM) {
+            long conversationId = packet.data().path("conversationId").asLong();
+            String content = packet.data().path("content").asText();
+            systemConsumers.forEach(consumer -> consumer.accept(conversationId, content));
             return;
         }
         if (packet.type() == MessageType.MESSAGE) {
@@ -261,6 +297,10 @@ public final class ChatClient {
             if (mergeMessage(message)) {
                 saveToCache(List.of(message));
                 notifyMessageConsumers(message);
+            }
+            long id = message.conversationId();
+            if (!knownConversations.contains(id) && discoveringConversations.add(id)) {
+                refreshConversations().whenComplete((list, error) -> discoveringConversations.remove(id));
             }
             return;
         }
@@ -299,6 +339,14 @@ public final class ChatClient {
         }
     }
 
+    private ConversationDto saveConversation(Packet packet) {
+        ConversationDto conversation = JsonUtil.treeToValue(packet.data().path("conversation"), ConversationDto.class);
+        knownConversations.add(conversation.id());
+        MessageCache cache = messageCache;
+        if (cache != null) cache.saveConversation(conversation);
+        return conversation;
+    }
+
     private void handleDisconnect(Throwable cause) {
         IOException disconnected = new IOException("Disconnected from server", cause);
         pendingDirects.forEach((id, future) -> future.completeExceptionally(disconnected));
@@ -307,6 +355,10 @@ public final class ChatClient {
         pendingHistory.clear();
         pendingGroups.forEach((id, future) -> future.completeExceptionally(disconnected));
         pendingGroups.clear();
+        pendingLists.forEach((id, future) -> future.completeExceptionally(disconnected));
+        pendingLists.clear();
+        pendingMembershipChanges.forEach((id, future) -> future.completeExceptionally(disconnected));
+        pendingMembershipChanges.clear();
     }
 
     private void mergeMessages(List<MessageDto> messages) {

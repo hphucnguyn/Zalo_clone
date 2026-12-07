@@ -34,6 +34,7 @@ CREATE TABLE IF NOT EXISTS conversation_members (
   joined_at       BIGINT NOT NULL,
   PRIMARY KEY (conversation_id, user_id)
 );
+CREATE INDEX IF NOT EXISTS idx_conversation_members_user ON conversation_members(user_id);
 
 -- attachments dat TRUOC messages vi messages tham chieu toi no
 CREATE TABLE IF NOT EXISTS attachments (

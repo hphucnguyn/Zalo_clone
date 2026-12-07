@@ -2,6 +2,8 @@ package com.example.zalo.client.cache;
 
 import com.example.zalo.common.model.ConversationDto;
 import com.example.zalo.common.model.MessageDto;
+import com.example.zalo.common.model.UserDto;
+import com.example.zalo.common.util.JsonUtil;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -49,37 +51,60 @@ public final class MessageCache implements AutoCloseable {
 
     public CompletableFuture<Void> saveConversation(ConversationDto conversation) {
         return submit(() -> {
-            try (Connection connection = connect();
-                 PreparedStatement statement = connection.prepareStatement("""
-                         INSERT INTO cached_conversations (
-                             id, type, name, counterpart_id, counterpart_username,
-                             counterpart_display_name, updated_at
-                         ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                         ON CONFLICT(id) DO UPDATE SET
-                             type = excluded.type,
-                             name = excluded.name,
-                             counterpart_id = excluded.counterpart_id,
-                             counterpart_username = excluded.counterpart_username,
-                             counterpart_display_name = excluded.counterpart_display_name,
-                             updated_at = excluded.updated_at
-                         """)) {
-                statement.setLong(1, conversation.id());
-                statement.setString(2, conversation.type());
-                statement.setString(3, conversation.counterpart() == null ? conversation.name() : conversation.counterpart().displayName());
-                if (conversation.counterpart() == null) {
-                    statement.setNull(4, java.sql.Types.BIGINT);
-                    statement.setNull(5, java.sql.Types.VARCHAR);
-                    statement.setNull(6, java.sql.Types.VARCHAR);
-                } else {
-                    statement.setLong(4, conversation.counterpart().id());
-                    statement.setString(5, conversation.counterpart().username());
-                    statement.setString(6, conversation.counterpart().displayName());
-                }
-                statement.setLong(7, System.currentTimeMillis());
+            try (Connection connection = connect(); PreparedStatement statement = upsertConversation(connection)) {
+                bindConversation(statement, conversation, System.currentTimeMillis());
                 statement.executeUpdate();
             }
             return null;
         });
+    }
+
+    public CompletableFuture<Void> replaceConversations(List<ConversationDto> conversations) {
+        List<ConversationDto> snapshot = List.copyOf(conversations);
+        return submit(() -> {
+            try (Connection connection = connect(); Statement delete = connection.createStatement();
+                 PreparedStatement insert = upsertConversation(connection)) {
+                connection.setAutoCommit(false);
+                try {
+                    delete.executeUpdate("DELETE FROM cached_conversations");
+                    long updatedAt = System.currentTimeMillis();
+                    for (ConversationDto conversation : snapshot) {
+                        bindConversation(insert, conversation, updatedAt--);
+                        insert.addBatch();
+                    }
+                    insert.executeBatch();
+                    connection.commit();
+                } catch (SQLException | RuntimeException exception) {
+                    connection.rollback();
+                    throw exception;
+                }
+            }
+            return null;
+        });
+    }
+
+    private static PreparedStatement upsertConversation(Connection connection) throws SQLException {
+        return connection.prepareStatement("""
+                INSERT INTO cached_conversations (id, type, name, counterpart_id, counterpart_username,
+                    counterpart_display_name, members_json, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET type = excluded.type, name = excluded.name,
+                    counterpart_id = excluded.counterpart_id, counterpart_username = excluded.counterpart_username,
+                    counterpart_display_name = excluded.counterpart_display_name, members_json = excluded.members_json,
+                    updated_at = excluded.updated_at
+                """);
+    }
+
+    private static void bindConversation(PreparedStatement statement, ConversationDto conversation, long updatedAt) throws SQLException {
+        UserDto counterpart = conversation.counterpart();
+        statement.setLong(1, conversation.id());
+        statement.setString(2, conversation.type());
+        statement.setString(3, conversation.name());
+        statement.setObject(4, counterpart == null ? null : counterpart.id());
+        statement.setString(5, counterpart == null ? null : counterpart.username());
+        statement.setString(6, counterpart == null ? null : counterpart.displayName());
+        statement.setString(7, conversation.members().isEmpty() ? null : JsonUtil.valueToTree(conversation.members()).toString());
+        statement.setLong(8, updatedAt);
     }
 
     public CompletableFuture<List<ConversationDto>> loadConversations() {
@@ -88,7 +113,7 @@ public final class MessageCache implements AutoCloseable {
                  PreparedStatement statement = connection.prepareStatement(
                      """
                      SELECT id, type, name, counterpart_id, counterpart_username,
-                            counterpart_display_name, updated_at
+                            counterpart_display_name, members_json
                      FROM cached_conversations ORDER BY updated_at DESC
                      """)) {
                 try (ResultSet result = statement.executeQuery()) {
@@ -97,27 +122,22 @@ public final class MessageCache implements AutoCloseable {
                         long id = result.getLong("id");
                         String type = result.getString("type");
                         String name = result.getString("name");
-                    com.example.zalo.common.model.UserDto counterpart = null;
-                    if ("DIRECT".equalsIgnoreCase(type)) {
-                        long counterpartId = result.getLong("counterpart_id");
-                        if (result.wasNull()) {
-                            counterpartId = -1;
+                        UserDto counterpart = null;
+                        if ("DIRECT".equalsIgnoreCase(type)) {
+                            long counterpartId = result.getLong("counterpart_id");
+                            if (result.wasNull()) counterpartId = -1;
+                            String username = result.getString("counterpart_username");
+                            String displayName = result.getString("counterpart_display_name");
+                            counterpart = new UserDto(counterpartId, username != null ? username : name,
+                                    displayName != null ? displayName : name, null, false);
                         }
-                        String username = result.getString("counterpart_username");
-                        String displayName = result.getString("counterpart_display_name");
-                        counterpart = new com.example.zalo.common.model.UserDto(
-                                counterpartId,
-                                username != null ? username : name,
-                                displayName != null ? displayName : name,
-                                null,
-                                false);
-                    }
-                        list.add(new ConversationDto(id, type, name, counterpart));
+                        String membersJson = result.getString("members_json");
+                        List<ConversationDto.Member> members = membersJson == null ? List.of()
+                                : List.of(JsonUtil.readValue(membersJson, ConversationDto.Member[].class));
+                        list.add(new ConversationDto(id, type, name, counterpart, members));
                     }
                     return list;
                 }
-            } catch (SQLException exception) {
-                return List.of();
             }
         });
     }
@@ -209,6 +229,7 @@ public final class MessageCache implements AutoCloseable {
             ensureConversationColumn(connection, "counterpart_id", "INTEGER");
             ensureConversationColumn(connection, "counterpart_username", "TEXT");
             ensureConversationColumn(connection, "counterpart_display_name", "TEXT");
+            ensureConversationColumn(connection, "members_json", "TEXT");
         } catch (SQLException exception) {
             throw new IllegalStateException("Could not initialize local message cache", exception);
         }

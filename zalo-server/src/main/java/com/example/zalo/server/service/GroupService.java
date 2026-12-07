@@ -5,7 +5,9 @@ import com.example.zalo.common.model.UserDto;
 import com.example.zalo.common.util.TimeUtil;
 import com.example.zalo.server.repository.ConversationRepository;
 import com.example.zalo.server.repository.UserRepository;
+import com.example.zalo.server.security.InputValidator;
 
+import java.util.List;
 import java.util.Objects;
 
 /** Group membership rules: creator owns the group; only the owner may add or remove others. */
@@ -22,29 +24,32 @@ public final class GroupService {
     public ConversationDto create(UserDto owner, String name) {
         String validName = validateName(name);
         long id = conversations.createGroup(owner.id(), validName, TimeUtil.nowEpochMillis());
-        return new ConversationDto(id, "GROUP", validName, null);
+        return new ConversationDto(id, "GROUP", validName, null, List.of(new ConversationDto.Member(owner, "OWNER")));
     }
 
     public UserDto addMember(UserDto actor, long groupId, String username) {
         requireOwner(actor, groupId);
-        UserDto member = users.findPublicByUsername(username == null ? "" : username.trim().toLowerCase(java.util.Locale.ROOT))
+        UserDto member = users.findPublicByUsername(InputValidator.username(username))
                 .orElseThrow(() -> new IllegalArgumentException("User was not found"));
-        conversations.addGroupMember(groupId, member.id(), TimeUtil.nowEpochMillis());
+        if (!conversations.addGroupMember(groupId, member.id(), TimeUtil.nowEpochMillis())) {
+            throw new IllegalArgumentException("User is already a group member");
+        }
         return member;
     }
 
     public void removeMember(UserDto actor, long groupId, long userId) {
         requireOwner(actor, groupId);
         if (userId == actor.id()) throw new IllegalArgumentException("Owner cannot remove themselves; use leave after ownership transfer");
-        conversations.removeGroupMember(groupId, userId);
+        if (!conversations.removeGroupMember(groupId, userId)) {
+            throw new IllegalArgumentException("Not a group member");
+        }
     }
 
     public void leave(UserDto member, long groupId) {
-        if (!conversations.isGroup(groupId) || !conversations.isMember(groupId, member.id())) {
-            throw new IllegalArgumentException("Not a group member");
+        if (!conversations.isGroup(groupId) || conversations.isOwner(groupId, member.id())
+                || !conversations.removeGroupMember(groupId, member.id())) {
+            throw new IllegalArgumentException("Cannot leave this group");
         }
-        if (conversations.isOwner(groupId, member.id())) throw new IllegalArgumentException("Owner cannot leave the group");
-        conversations.removeGroupMember(groupId, member.id());
     }
 
     private void requireOwner(UserDto actor, long groupId) {

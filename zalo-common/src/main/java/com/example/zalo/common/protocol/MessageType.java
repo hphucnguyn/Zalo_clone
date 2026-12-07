@@ -13,6 +13,8 @@ public enum MessageType {
     LOGIN_RESULT("login_result"),
     OPEN_DIRECT("open_direct"),
     DIRECT_OPENED("direct_opened"),
+    LIST_CONVERSATIONS("list_conversations"),
+    CONVERSATIONS_LIST("conversations_list"),
     SEARCH_USER_BY_PHONE("search_user_by_phone"),
     USER_SEARCH_RESULT("user_search_result"),
     SEND_FRIEND_REQUEST("send_friend_request"),

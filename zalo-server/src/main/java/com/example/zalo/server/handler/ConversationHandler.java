@@ -28,6 +28,11 @@ public final class ConversationHandler implements PacketHandler {
 
     @Override
     public void handle(ClientSession session, Packet packet) throws IOException {
+        if (packet.type() == MessageType.LIST_CONVERSATIONS) {
+            packetWriter.write(session, Packet.of(MessageType.CONVERSATIONS_LIST, packet.requestId(), Map.of(
+                    "conversations", conversationService.list(session.authenticatedUser()))));
+            return;
+        }
         try {
             ConversationDto conversation = conversationService.openDirect(
                     session.authenticatedUser(), packet.data().path("username").asText(null));
@@ -36,6 +41,7 @@ public final class ConversationHandler implements PacketHandler {
                     "conversation", conversation)));
             if (presenceService != null) {
                 presenceService.sendPresence(session, conversation.counterpart());
+                presenceService.sendPresenceToUser(conversation.counterpart().id(), session.authenticatedUser());
             }
         } catch (ConversationService.ConversationNotFoundException exception) {
             packetWriter.write(session, Packet.of(MessageType.DIRECT_OPENED, packet.requestId(), Map.of(

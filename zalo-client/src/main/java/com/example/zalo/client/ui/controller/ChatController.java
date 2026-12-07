@@ -84,6 +84,20 @@ public final class ChatController {
         chatClient.messages(conversation.id()).forEach(chatClient::markSeen);
     }
 
+    public void updateConversation(ConversationDto conversation) {
+        activeConversation = conversation;
+        refreshConversationHeader();
+    }
+
+    public void clearConversation() {
+        activeConversation = null;
+        visibleMessages.clear();
+        messageField.clear();
+        sendButton.setDisable(true);
+        loadOlderButton.setDisable(true);
+        conversationLabel.setText("Chọn hội thoại");
+    }
+
     public void loadOlder() {
         if (activeConversation == null || visibleMessages.isEmpty()) {
             return;

@@ -1,11 +1,18 @@
 package com.example.zalo.server.repository;
 
+import com.example.zalo.common.model.ConversationDto;
+import com.example.zalo.common.model.UserDto;
+
 import javax.sql.DataSource;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalLong;
 
@@ -25,6 +32,11 @@ public class ConversationRepository {
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             try {
+                // Both users can open the conversation at once. Lock the same row for either direction.
+                try (PreparedStatement lock = connection.prepareStatement("SELECT id FROM users WHERE id = ? FOR NO KEY UPDATE")) {
+                    lock.setLong(1, Math.min(firstUserId, secondUserId));
+                    lock.executeQuery().close();
+                }
                 OptionalLong existing = findDirect(connection, firstUserId, secondUserId);
                 long conversationId = existing.isPresent()
                         ? existing.getAsLong()
@@ -37,6 +49,47 @@ public class ConversationRepository {
             }
         } catch (SQLException exception) {
             throw new IllegalStateException("Could not open direct conversation", exception);
+        }
+    }
+
+    public List<ConversationDto> listForUser(long userId) {
+        String sql = """
+                SELECT c.id AS conversation_id, c.type, c.name, member.role,
+                       u.id AS user_id, u.username, u.display_name, u.avatar_path
+                FROM conversation_members mine
+                JOIN conversations c ON c.id = mine.conversation_id
+                JOIN conversation_members member ON member.conversation_id = c.id
+                  AND (c.type = 'GROUP' OR member.user_id <> mine.user_id)
+                JOIN users u ON u.id = member.user_id
+                WHERE mine.user_id = ?
+                ORDER BY c.id DESC, CASE WHEN member.role = 'OWNER' THEN 0 ELSE 1 END, u.id
+                """;
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, userId);
+            try (ResultSet rows = statement.executeQuery()) {
+                Map<Long, ConversationDto> conversations = new LinkedHashMap<>();
+                Map<Long, List<ConversationDto.Member>> rosters = new LinkedHashMap<>();
+                while (rows.next()) {
+                    long id = rows.getLong("conversation_id");
+                    String type = rows.getString("type");
+                    String name = rows.getString("name");
+                    UserDto user = new UserDto(rows.getLong("user_id"), rows.getString("username"),
+                            rows.getString("display_name"), rows.getString("avatar_path"), false);
+                    if ("GROUP".equals(type)) {
+                        conversations.putIfAbsent(id, new ConversationDto(id, type, name, null));
+                        rosters.computeIfAbsent(id, ignored -> new ArrayList<>())
+                                .add(new ConversationDto.Member(user, rows.getString("role")));
+                    } else {
+                        conversations.putIfAbsent(id, new ConversationDto(id, type, name, user));
+                    }
+                }
+                return conversations.values().stream().map(conversation -> new ConversationDto(
+                        conversation.id(), conversation.type(), conversation.name(), conversation.counterpart(),
+                        rosters.get(conversation.id()))).toList();
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Could not list conversations", exception);
         }
     }
 
@@ -128,15 +181,25 @@ public class ConversationRepository {
         } catch (SQLException exception) { throw new IllegalStateException("Could not check group owner", exception); }
     }
 
-    public void addGroupMember(long conversationId, long userId, long joinedAt) {
-        try (Connection connection = dataSource.getConnection()) { addMember(connection, conversationId, userId, "MEMBER", joinedAt); }
-        catch (SQLException exception) { if ("23505".equals(exception.getSQLState())) return; throw new IllegalStateException("Could not add group member", exception); }
+    public boolean addGroupMember(long conversationId, long userId, long joinedAt) {
+        try (Connection connection = dataSource.getConnection(); PreparedStatement statement = connection.prepareStatement("""
+                INSERT INTO conversation_members (conversation_id, user_id, role, joined_at)
+                VALUES (?, ?, 'MEMBER', ?) ON CONFLICT (conversation_id, user_id) DO NOTHING
+                """)) {
+            statement.setLong(1, conversationId);
+            statement.setLong(2, userId);
+            statement.setLong(3, joinedAt);
+            return statement.executeUpdate() > 0;
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Could not add group member", exception);
+        }
     }
 
-    public void removeGroupMember(long conversationId, long userId) {
+    public boolean removeGroupMember(long conversationId, long userId) {
         try (Connection connection = dataSource.getConnection(); PreparedStatement statement = connection.prepareStatement(
                 "DELETE FROM conversation_members WHERE conversation_id = ? AND user_id = ?")) {
-            statement.setLong(1, conversationId); statement.setLong(2, userId); statement.executeUpdate();
+            statement.setLong(1, conversationId); statement.setLong(2, userId);
+            return statement.executeUpdate() > 0;
         } catch (SQLException exception) { throw new IllegalStateException("Could not remove group member", exception); }
     }
 

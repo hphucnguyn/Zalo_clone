@@ -6,6 +6,7 @@ import com.example.zalo.common.protocol.ErrorCode;
 import com.example.zalo.common.protocol.MessageType;
 import com.example.zalo.common.protocol.Packet;
 import com.example.zalo.server.net.PacketWriter;
+import com.example.zalo.server.repository.ConversationRepository;
 import com.example.zalo.server.service.GroupService;
 import com.example.zalo.server.session.ClientSession;
 import com.example.zalo.server.session.SessionRegistry;
@@ -17,11 +18,11 @@ import java.util.Objects;
 /** Group creation and membership operations, plus system notifications to remaining members. */
 public final class GroupHandler implements PacketHandler {
     private final GroupService groups;
-    private final com.example.zalo.server.repository.ConversationRepository conversations;
+    private final ConversationRepository conversations;
     private final SessionRegistry sessions;
     private final PacketWriter writer;
 
-    public GroupHandler(GroupService groups, com.example.zalo.server.repository.ConversationRepository conversations,
+    public GroupHandler(GroupService groups, ConversationRepository conversations,
                         SessionRegistry sessions, PacketWriter writer) {
         this.groups = Objects.requireNonNull(groups); this.conversations = Objects.requireNonNull(conversations);
         this.sessions = Objects.requireNonNull(sessions); this.writer = Objects.requireNonNull(writer);
@@ -37,9 +38,9 @@ public final class GroupHandler implements PacketHandler {
                 default -> throw new IllegalArgumentException("Unsupported group operation");
             }
         } catch (GroupService.UnauthorizedGroupException exception) {
-            error(session, packet, ErrorCode.UNAUTHORIZED, "Only the group owner can do that.");
+            error(session, packet, ErrorCode.UNAUTHORIZED, "Chỉ trưởng nhóm mới có thể thực hiện thao tác này.");
         } catch (IllegalArgumentException exception) {
-            error(session, packet, ErrorCode.VALIDATION_FAILED, "Invalid group operation.");
+            error(session, packet, ErrorCode.VALIDATION_FAILED, "Thao tác không hợp lệ. Kiểm tra tên nhóm hoặc thành viên.");
         }
     }
 
@@ -50,25 +51,47 @@ public final class GroupHandler implements PacketHandler {
     private void add(ClientSession session, Packet packet) throws IOException {
         long groupId = packet.data().path("conversationId").asLong(-1);
         UserDto added = groups.addMember(session.authenticatedUser(), groupId, packet.data().path("username").asText(null));
-        notifyMembers(groupId, session.authenticatedUser().displayName() + " added " + added.displayName());
-        writer.write(session, Packet.of(MessageType.CONVERSATION_UPDATED, packet.requestId(), Map.of("conversationId", groupId, "action", "MEMBER_ADDED")));
+        publishChange(session, packet, groupId, "MEMBER_ADDED", null,
+                session.authenticatedUser().displayName() + " đã thêm " + added.displayName() + " vào nhóm.");
     }
     private void remove(ClientSession session, Packet packet) throws IOException {
         long groupId = packet.data().path("conversationId").asLong(-1);
         long userId = packet.data().path("userId").asLong(-1);
         groups.removeMember(session.authenticatedUser(), groupId, userId);
-        notifyMembers(groupId, session.authenticatedUser().displayName() + " removed a member");
+        publishChange(session, packet, groupId, "MEMBER_REMOVED", userId,
+                session.authenticatedUser().displayName() + " đã xóa một thành viên khỏi nhóm.");
     }
     private void leave(ClientSession session, Packet packet) throws IOException {
         long groupId = packet.data().path("conversationId").asLong(-1);
         String name = session.authenticatedUser().displayName();
         groups.leave(session.authenticatedUser(), groupId);
-        notifyMembers(groupId, name + " left the group");
+        publishChange(session, packet, groupId, "MEMBER_LEFT", session.authenticatedUser().id(), name + " đã rời nhóm.");
     }
-    private void notifyMembers(long groupId, String text) {
+
+    private void publishChange(ClientSession actor, Packet request, long groupId, String action,
+                               Long formerMemberId, String text) throws IOException {
+        Map<String, Object> data = Map.of("conversationId", groupId, "action", action);
+        Packet update = Packet.of(MessageType.CONVERSATION_UPDATED, null, data);
         Packet system = Packet.of(MessageType.SYSTEM, null, Map.of("conversationId", groupId, "content", text));
-        for (long memberId : conversations.memberIds(groupId)) for (ClientSession member : sessions.findByUserId(memberId)) {
-            try { writer.write(member, system); } catch (IOException exception) { sessions.unregister(member); }
+        for (long memberId : conversations.memberIds(groupId)) {
+            for (ClientSession member : sessions.findByUserId(memberId)) {
+                if (member != actor) writeNotification(member, update);
+                writeNotification(member, system);
+            }
+        }
+        if (formerMemberId != null) {
+            for (ClientSession formerMember : sessions.findByUserId(formerMemberId)) {
+                if (formerMember != actor) writeNotification(formerMember, update);
+            }
+        }
+        writer.write(actor, Packet.of(MessageType.CONVERSATION_UPDATED, request.requestId(), data));
+    }
+
+    private void writeNotification(ClientSession session, Packet packet) {
+        try {
+            writer.write(session, packet);
+        } catch (IOException exception) {
+            sessions.unregister(session);
         }
     }
     private void error(ClientSession session, Packet packet, ErrorCode code, String message) throws IOException {

@@ -11,7 +11,6 @@ import com.example.zalo.common.model.ConversationDto;
 import com.example.zalo.common.model.MessageDto;
 import com.example.zalo.common.model.UserDto;
 import com.example.zalo.common.model.FriendRequestDto;
-import com.example.zalo.common.protocol.Packet;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.fxml.FXML;
@@ -31,6 +30,8 @@ import javafx.stage.Popup;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Main window controller with 100% REAL data:
@@ -52,6 +53,8 @@ public final class MainController {
     private final ObservableList<UserDto> contacts = FXCollections.observableArrayList();
     private final ObservableList<FriendRequestDto> friendRequests = FXCollections.observableArrayList();
     private boolean showingRequests;
+    private boolean showingGroups;
+    private boolean updatingConversations;
     private final ObservableList<String> todoItems = FXCollections.observableArrayList();
     private final ObservableList<String> cloudItems = FXCollections.observableArrayList();
 
@@ -84,6 +87,7 @@ public final class MainController {
     @FXML private Label conversationLabel;
     @FXML private Label presenceLabel;
     @FXML private Button addMemberButton;
+    @FXML private Button leaveGroupButton;
     @FXML private HBox addMemberBar;
     @FXML private TextField memberUsernameField;
 
@@ -166,16 +170,19 @@ public final class MainController {
         conversationsView.setCellFactory(ignored ->
                 new ConversationCell(chatClient::messages, chatClient::isOnline));
         conversationsView.getSelectionModel().selectedItemProperty().addListener((obs, oldVal, newVal) -> {
-            if (newVal != null) {
+            if (!updatingConversations && newVal != null) {
                 activateConversation(newVal);
             }
         });
 
-        // Load REAL cached conversations from SQLite
-        chatClient.loadCachedConversations().thenAccept(loaded -> UiThread.run(() -> {
-            conversations.setAll(loaded);
-            refreshContactsFromConversations();
-            conversationsView.refresh();
+        updateGroupControls(null);
+        chatClient.addConversationConsumer(loaded -> UiThread.run(() -> applyConversations(loaded)));
+        chatClient.addSystemConsumer((id, content) -> UiThread.run(() -> {
+            ConversationDto active = chatController.activeConversation();
+            if (active != null && active.id() == id) {
+                statusLabel.setStyle("-fx-text-fill: #475569;");
+                statusLabel.setText(content);
+            }
         }));
 
         // Offline Banner
@@ -194,23 +201,7 @@ public final class MainController {
             contactsListView.refresh();
         }));
 
-                chatClient.addMessageConsumer(msg -> UiThread.run(() -> {
-            // 1. Cập nhật lại danh sách hội thoại bên trái
-            chatClient.loadCachedConversations().thenAccept(loaded -> UiThread.run(() -> {
-                conversations.setAll(loaded);
-                conversationsView.refresh();
-            }));
-
-            // 2. Nếu đang mở đúng hội thoại nhận tin, tự động load tin nhắn mới
-            if (chatController.activeConversation() != null && 
-                chatController.activeConversation().id() == msg.conversationId()) {
-                chatController.loadOlder(); 
-            }
-
-            if (infoPanel != null && infoPanel.isVisible()) {
-                updateInfoPanelData();
-            }
-        }));
+        chatClient.addMessageConsumer(msg -> UiThread.run(conversationsView::refresh));
 
         // Setup Contacts ListView with REAL data
         setupContactsView();
@@ -226,11 +217,13 @@ public final class MainController {
         // Setup Cloud ListView (starts empty for real user notes)
         setupCloudView();
 
-        //tự động chọn hội thoại đầu tiên khi vừa đăng nhập
-        if (!conversations.isEmpty()) {
-            conversationsView.getSelectionModel().select(0);
-            activateConversation(conversations.get(0));
-        }
+        chatClient.refreshConversations().whenComplete((loaded, error) -> {
+            if (error == null) return;
+            chatClient.loadCachedConversations().whenComplete((cached, cacheError) -> UiThread.run(() -> {
+                if (cacheError == null) applyConversations(cached);
+                statusLabel.setText("Không thể đồng bộ hội thoại với server.");
+            }));
+        });
     }
 
     // ── Tab Switching ──
@@ -332,9 +325,8 @@ public final class MainController {
             infoMembersBox.setManaged(true);
             infoMembersList.getChildren().clear();
 
-            addMemberToInfoList(currentUser.displayName() + " (Bạn)", "Trưởng nhóm", "#0068ff");
-            if (active.counterpart() != null) {
-                addMemberToInfoList(active.counterpart().displayName(), "Thành viên", "#8b5cf6");
+            for (ConversationDto.Member member : active.members()) {
+                addMemberToInfoList(active, member);
             }
         } else {
             boolean online = active.counterpart() != null && chatClient.isOnline(active.counterpart().id());
@@ -345,7 +337,16 @@ public final class MainController {
         }
     }
 
-    private void addMemberToInfoList(String name, String role, String color) {
+    private void addMemberToInfoList(ConversationDto group, ConversationDto.Member member) {
+        boolean self = member.user().id() == currentUser.id();
+        boolean owner = "OWNER".equals(member.role());
+        String name = member.user().displayName() + (self ? " (Bạn)" : "");
+        String role = switch (member.role()) {
+            case "OWNER" -> "Trưởng nhóm";
+            case "ADMIN" -> "Phó nhóm";
+            default -> "Thành viên";
+        };
+        String color = owner ? "#0068ff" : "#8b5cf6";
         HBox row = new HBox(8);
         row.setAlignment(Pos.CENTER_LEFT);
         row.setStyle("-fx-padding: 4 0;");
@@ -366,6 +367,16 @@ public final class MainController {
         roleLbl.setStyle("-fx-font-size: 10px; -fx-background-color: #e8f0fe; -fx-text-fill: #0068ff; -fx-padding: 1 6; -fx-background-radius: 6;");
 
         row.getChildren().addAll(avPane, nameLbl, spacer, roleLbl);
+        if (isGroupOwner(group) && !self) {
+            Button remove = new Button("Xóa");
+            remove.setId("removeMember-" + member.user().id());
+            remove.setOnAction(event -> {
+                remove.setDisable(true);
+                showMembershipResult(group, chatClient.removeMember(group.id(), member.user().id()),
+                        () -> statusLabel.setText("Đã xóa " + member.user().displayName() + " khỏi nhóm."), remove);
+            });
+            row.getChildren().add(remove);
+        }
         infoMembersList.getChildren().add(row);
     }
 
@@ -373,6 +384,7 @@ public final class MainController {
 
     @FXML
     public void toggleAddMemberBar() {
+        if (!isGroupOwner(chatController.activeConversation())) return;
         boolean visible = addMemberBar.isVisible();
         addMemberBar.setVisible(!visible);
         addMemberBar.setManaged(!visible);
@@ -438,44 +450,101 @@ public final class MainController {
         ConversationDto active = chatController.activeConversation();
         String memberUser = memberUsernameField.getText() == null ? "" : memberUsernameField.getText().trim();
 
-        if (active == null || !"GROUP".equals(active.type()) || memberUser.isBlank()) {
+        if (!isGroupOwner(active) || memberUser.isBlank()) {
             statusLabel.setStyle("-fx-text-fill: #e53935;");
             statusLabel.setText("Mở một nhóm rồi nhập username thành viên.");
             return;
         }
-        try {
-            chatClient.addMember(active.id(), memberUser);
+        addMemberBar.setDisable(true);
+        showMembershipResult(active, chatClient.addMember(active.id(), memberUser), () -> {
             memberUsernameField.clear();
-            addMemberBar.setVisible(false);
-            addMemberBar.setManaged(false);
-            statusLabel.setStyle("-fx-text-fill: #2e7d32;");
-            statusLabel.setText("Đã gửi yêu cầu thêm " + memberUser + " vào nhóm.");
-            if (infoPanel.isVisible()) {
-                addMemberToInfoList(memberUser, "Thành viên", "#14b8a6");
-            }
-        } catch (IOException exception) {
-            statusLabel.setStyle("-fx-text-fill: #e53935;");
-            statusLabel.setText("Không thể thêm thành viên khi offline.");
-        }
+            hideAddMemberBar();
+            statusLabel.setText("Đã thêm " + memberUser + " vào nhóm.");
+        }, addMemberBar);
+    }
+
+    @FXML
+    private void leaveGroup() {
+        ConversationDto active = chatController.activeConversation();
+        if (active == null || !"GROUP".equals(active.type()) || isGroupOwner(active)) return;
+        leaveGroupButton.setDisable(true);
+        showMembershipResult(active, chatClient.leaveGroup(active.id()),
+                () -> statusLabel.setText("Đã rời nhóm " + active.name() + "."), leaveGroupButton);
+    }
+
+    private void showMembershipResult(ConversationDto group, CompletableFuture<Void> result, Runnable success, Node control) {
+        result.whenComplete((ignored, error) -> UiThread.run(() -> {
+            control.setDisable(false);
+            ConversationDto active = chatController.activeConversation();
+            if (active == null || active.id() != group.id()) return;
+            statusLabel.setStyle(error == null ? "-fx-text-fill: #2e7d32;" : "-fx-text-fill: #e53935;");
+            if (error == null) success.run();
+            else statusLabel.setText(error.getMessage());
+        }));
+    }
+
+    private boolean isGroupOwner(ConversationDto conversation) {
+        return conversation != null && conversation.members().stream()
+                .anyMatch(member -> member.user().id() == currentUser.id() && "OWNER".equals(member.role()));
+    }
+
+    private void updateGroupControls(ConversationDto conversation) {
+        boolean owner = isGroupOwner(conversation);
+        boolean canLeave = conversation != null && conversation.members().stream()
+                .anyMatch(member -> member.user().id() == currentUser.id() && !"OWNER".equals(member.role()));
+        addMemberButton.setVisible(owner);
+        addMemberButton.setManaged(owner);
+        leaveGroupButton.setVisible(canLeave);
+        leaveGroupButton.setManaged(canLeave);
+        if (!owner) hideAddMemberBar();
+    }
+
+    private void hideAddMemberBar() {
+        addMemberBar.setVisible(false);
+        addMemberBar.setManaged(false);
     }
 
     @FXML private void sendMessage() { chatController.send(); }
     @FXML private void loadOlder() { chatController.loadOlder(); }
 
     private void addOrSelectConversation(ConversationDto conversation) {
-        boolean exists = false;
-        for (ConversationDto c : conversations) {
-            if (c.id() == conversation.id()) {
-                exists = true;
-                break;
-            }
-        }
-        if (!exists) {
+        ConversationDto existing = findConversation(conversation.id());
+        if (existing == null) {
             conversations.add(0, conversation);
+            if (showingGroups) refreshGroupsList();
         }
-        conversationsView.getSelectionModel().select(conversation);
-        activateConversation(conversation);
-        refreshContactsFromConversations();
+        conversationsView.getSelectionModel().select(existing == null ? conversation : existing);
+    }
+
+    private ConversationDto findConversation(long id) {
+        return conversations.stream().filter(conversation -> conversation.id() == id).findFirst().orElse(null);
+    }
+
+    private void applyConversations(List<ConversationDto> loaded) {
+        if (conversations.equals(loaded)) return;
+        ConversationDto previous = chatController.activeConversation();
+        updatingConversations = true;
+        try {
+            conversations.setAll(loaded);
+            ConversationDto selected = previous == null ? null : findConversation(previous.id());
+            if (selected != null) {
+                conversationsView.getSelectionModel().select(selected);
+                chatController.updateConversation(selected);
+            } else {
+                conversationsView.getSelectionModel().clearSelection();
+                if (previous != null) {
+                    chatController.clearConversation();
+                    topbarAvatarIcon.setText("💬");
+                    statusLabel.setText("Bạn không còn trong hội thoại này.");
+                }
+            }
+            updateGroupControls(selected);
+        } finally {
+            updatingConversations = false;
+        }
+        refreshPresence();
+        if (showingGroups) refreshGroupsList();
+        if (infoPanel.isVisible()) updateInfoPanelData();
     }
 
     private void activateConversation(ConversationDto conversation) {
@@ -483,8 +552,9 @@ public final class MainController {
         refreshPresence();
         statusLabel.setText("");
 
-        // THÊM DÒNG NÀY ĐỂ TỰ ĐỘNG TẢI TIN NHẮN CŨ LÊN KHUNG CHAT
-        chatController.loadOlder(); 
+        memberUsernameField.clear();
+        hideAddMemberBar();
+        updateGroupControls(conversation);
 
         boolean isGroup = "GROUP".equalsIgnoreCase(conversation.type());
         topbarAvatarIcon.setText(isGroup ? "👥" : "👤");
@@ -673,7 +743,8 @@ public final class MainController {
                 Label nameLbl = new Label(name);
                 nameLbl.setStyle("-fx-font-size: 14px; -fx-font-weight: bold; -fx-text-fill: #111;");
 
-                Label usernameLbl = new Label("@" + user.username() + " · " + (online ? "● Online" : "○ Offline"));
+                Label usernameLbl = new Label(showingGroups ? "Nhóm trò chuyện"
+                        : "@" + user.username() + " · " + (online ? "● Online" : "○ Offline"));
                 usernameLbl.setStyle("-fx-font-size: 11px; -fx-text-fill: " + (online ? "#22c55e;" : "#94a3b8;"));
 
                 VBox textBox = new VBox(2, nameLbl, usernameLbl);
@@ -698,6 +769,11 @@ public final class MainController {
                 chatBtn.setStyle("-fx-padding: 4 14; -fx-font-size: 12px;");
                 chatBtn.setOnAction(e -> {
                     navChat();
+                    if (showingGroups) {
+                        ConversationDto group = findConversation(user.id());
+                        if (group != null) addOrSelectConversation(group);
+                        return;
+                    }
                     recipientUsernameField.setText(user.username());
                     openDirect();
                 });
@@ -709,13 +785,9 @@ public final class MainController {
         });
     }
 
-    private void refreshContactsFromConversations() {
-        loadFriends();
-    }
-
     private void loadFriends() {
         friendClient.friends().thenAccept(users -> UiThread.run(() -> {
-            if (!showingRequests) contacts.setAll(users);
+            if (!showingRequests && !showingGroups) contacts.setAll(users);
             contactsListView.refresh();
         })).exceptionally(error -> null);
     }
@@ -744,6 +816,7 @@ public final class MainController {
     @FXML
     public void showFriendsList() {
         showingRequests = false;
+        showingGroups = false;
         subContactsFriendsBtn.setStyle("-fx-background-color: #e8f0fe; -fx-text-fill: #0068ff; -fx-font-weight: bold; -fx-padding: 10 12; -fx-background-radius: 8; -fx-cursor: hand;");
         subContactsGroupsBtn.setStyle("-fx-background-color: transparent; -fx-text-fill: #444; -fx-padding: 10 12; -fx-background-radius: 8; -fx-cursor: hand;");
         subContactsRequestsBtn.setStyle("-fx-background-color: transparent; -fx-text-fill: #444; -fx-padding: 10 12; -fx-background-radius: 8; -fx-cursor: hand;");
@@ -753,22 +826,24 @@ public final class MainController {
     @FXML
     public void showGroupsList() {
         showingRequests = false;
+        showingGroups = true;
         subContactsGroupsBtn.setStyle("-fx-background-color: #e8f0fe; -fx-text-fill: #0068ff; -fx-font-weight: bold; -fx-padding: 10 12; -fx-background-radius: 8; -fx-cursor: hand;");
         subContactsFriendsBtn.setStyle("-fx-background-color: transparent; -fx-text-fill: #444; -fx-padding: 10 12; -fx-background-radius: 8; -fx-cursor: hand;");
         subContactsRequestsBtn.setStyle("-fx-background-color: transparent; -fx-text-fill: #444; -fx-padding: 10 12; -fx-background-radius: 8; -fx-cursor: hand;");
 
-        // Show groups in contacts
-        contacts.clear();
-        for (ConversationDto c : conversations) {
-            if ("GROUP".equalsIgnoreCase(c.type())) {
-                contacts.add(new UserDto(c.id(), c.name(), "Nhóm: " + c.name(), null, false));
-            }
-        }
+        refreshGroupsList();
+    }
+
+    private void refreshGroupsList() {
+        contacts.setAll(conversations.stream().filter(c -> "GROUP".equals(c.type()))
+                .map(c -> new UserDto(c.id(), c.name(), c.name(), null, false)).toList());
+        contactsListView.refresh();
     }
 
     @FXML
     public void showRequestsList() {
         showingRequests = true;
+        showingGroups = false;
         subContactsRequestsBtn.setStyle("-fx-background-color: #e8f0fe; -fx-text-fill: #0068ff; -fx-font-weight: bold; -fx-padding: 10 12; -fx-background-radius: 8; -fx-cursor: hand;");
         subContactsFriendsBtn.setStyle("-fx-background-color: transparent; -fx-text-fill: #444; -fx-padding: 10 12; -fx-background-radius: 8; -fx-cursor: hand;");
         subContactsGroupsBtn.setStyle("-fx-background-color: transparent; -fx-text-fill: #444; -fx-padding: 10 12; -fx-background-radius: 8; -fx-cursor: hand;");
@@ -783,7 +858,9 @@ public final class MainController {
     private void handleFilterContacts() {
         String q = contactSearchField.getText() == null ? "" : contactSearchField.getText().trim().toLowerCase();
         if (q.isBlank()) {
-            refreshContactsFromConversations();
+            if (showingGroups) refreshGroupsList();
+            else if (showingRequests) loadFriendRequests();
+            else loadFriends();
         } else {
             contacts.removeIf(u -> !u.displayName().toLowerCase().contains(q) && !u.username().toLowerCase().contains(q));
         }

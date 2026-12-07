@@ -67,6 +67,12 @@ public final class PresenceService {
         }
     }
 
+    public void sendPresenceToUser(long recipientId, UserDto subject) {
+        for (ClientSession recipient : sessionRegistry.findByUserId(recipientId)) {
+            sendPresence(recipient, subject);
+        }
+    }
+
     public void sendPresence(ClientSession session, long userId) {
         boolean online = !sessionRegistry.findByUserId(userId).isEmpty();
         try {

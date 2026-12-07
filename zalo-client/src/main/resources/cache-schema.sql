@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS cached_conversations (
   counterpart_id INTEGER,
   counterpart_username TEXT,
   counterpart_display_name TEXT,
+  members_json TEXT,
   updated_at INTEGER NOT NULL
 );
 

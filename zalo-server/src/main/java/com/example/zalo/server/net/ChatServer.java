@@ -93,8 +93,10 @@ public final class ChatServer implements AutoCloseable {
                 .register(MessageType.LOGIN, new LoginHandler(authService, packetWriter, this.presenceService))
                 .register(MessageType.PING, new PingHandler(packetWriter));
         if (conversationService != null && messageService != null) {
+            ConversationHandler conversationHandler = new ConversationHandler(conversationService, packetWriter, this.presenceService);
             packetDispatcher
-                    .register(MessageType.OPEN_DIRECT, new ConversationHandler(conversationService, packetWriter, this.presenceService))
+                    .register(MessageType.OPEN_DIRECT, conversationHandler)
+                    .register(MessageType.LIST_CONVERSATIONS, conversationHandler)
                     .register(MessageType.SEND_MESSAGE, new ChatHandler(messageService, sessionRegistry, packetWriter))
                     .register(MessageType.HISTORY_REQUEST, new HistoryHandler(messageService, packetWriter))
                     .register(MessageType.MARK_SEEN, new MarkSeenHandler(messageService, sessionRegistry, packetWriter));

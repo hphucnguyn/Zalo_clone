@@ -7,6 +7,7 @@ import com.example.zalo.server.repository.ConversationRepository;
 import com.example.zalo.server.repository.UserRepository;
 import com.example.zalo.server.security.InputValidator;
 
+import java.util.List;
 import java.util.Objects;
 
 /** Opens the unique direct conversation between the authenticated user and a username. */
@@ -29,6 +30,10 @@ public final class ConversationService {
         }
         long conversationId = conversationRepository.findOrCreateDirect(currentUser.id(), counterpart.id(), TimeUtil.nowEpochMillis());
         return new ConversationDto(conversationId, "DIRECT", null, counterpart);
+    }
+
+    public List<ConversationDto> list(UserDto currentUser) {
+        return conversationRepository.listForUser(currentUser.id());
     }
 
     public static final class ConversationNotFoundException extends RuntimeException {

@@ -319,15 +319,18 @@ class ChatServerIntegrationTest {
             write(alice, JsonUtil.toJson(Packet.of(MessageType.CREATE_GROUP, "create", Map.of("name", "Study"))));
             long groupId = JsonUtil.fromJson(read(alice)).data().path("conversation").path("id").asLong();
             write(alice, JsonUtil.toJson(Packet.of(MessageType.ADD_MEMBER, "add-bob", Map.of("conversationId", groupId, "username", "bob_group"))));
-            read(alice); read(alice); read(bob);
+            assertEquals("add-bob", readUntilType(alice, MessageType.CONVERSATION_UPDATED).requestId());
+            assertEquals("MEMBER_ADDED", readUntilType(bob, MessageType.CONVERSATION_UPDATED).data().path("action").asText());
             write(alice, JsonUtil.toJson(Packet.of(MessageType.ADD_MEMBER, "add-cam", Map.of("conversationId", groupId, "username", "cam_group"))));
-            read(alice); read(alice); read(bob); read(cam);
+            assertEquals("add-cam", readUntilType(alice, MessageType.CONVERSATION_UPDATED).requestId());
+            assertEquals("MEMBER_ADDED", readUntilType(cam, MessageType.CONVERSATION_UPDATED).data().path("action").asText());
             write(alice, JsonUtil.toJson(Packet.of(MessageType.SEND_MESSAGE, "group-message", Map.of("conversationId", groupId, "content", "hello group"))));
             assertEquals(MessageType.MESSAGE, readUntilType(alice, MessageType.MESSAGE).type());
             assertEquals("hello group", readUntilType(bob, MessageType.MESSAGE).data().path("content").asText());
             assertEquals("hello group", readUntilType(cam, MessageType.MESSAGE).data().path("content").asText());
             write(alice, JsonUtil.toJson(Packet.of(MessageType.REMOVE_MEMBER, "remove-bob", Map.of("conversationId", groupId, "userId", bobId))));
-            read(alice); read(cam);
+            assertEquals("remove-bob", readUntilType(alice, MessageType.CONVERSATION_UPDATED).requestId());
+            assertEquals("MEMBER_REMOVED", readUntilType(bob, MessageType.CONVERSATION_UPDATED).data().path("action").asText());
             write(alice, JsonUtil.toJson(Packet.of(MessageType.SEND_MESSAGE, "second", Map.of("conversationId", groupId, "content", "after remove"))));
             readUntilType(alice, MessageType.MESSAGE);
             assertEquals("after remove", readUntilType(cam, MessageType.MESSAGE).data().path("content").asText());
@@ -506,8 +509,8 @@ class ChatServerIntegrationTest {
         }
         @Override public boolean isGroup(long conversationId) { return owners.containsKey(conversationId); }
         @Override public boolean isOwner(long conversationId, long userId) { return java.util.Objects.equals(owners.get(conversationId), userId); }
-        @Override public void addGroupMember(long conversationId, long userId, long joinedAt) { members.computeIfAbsent(conversationId, ignored -> ConcurrentHashMap.newKeySet()).add(userId); }
-        @Override public void removeGroupMember(long conversationId, long userId) { members.getOrDefault(conversationId, Set.of()).remove(userId); }
+        @Override public boolean addGroupMember(long conversationId, long userId, long joinedAt) { return members.get(conversationId).add(userId); }
+        @Override public boolean removeGroupMember(long conversationId, long userId) { return members.get(conversationId).remove(userId); }
         @Override public long[] relatedUserIds(long userId) { return members.values().stream().filter(set -> set.contains(userId)).flatMap(Set::stream).filter(id -> id != userId).mapToLong(Long::longValue).distinct().toArray(); }
     }
 

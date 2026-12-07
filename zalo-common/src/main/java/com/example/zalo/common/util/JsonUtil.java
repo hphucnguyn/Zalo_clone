@@ -47,6 +47,14 @@ public final class JsonUtil {
         return MAPPER.valueToTree(value);
     }
 
+    public static <T> T readValue(String json, Class<T> targetType) {
+        try {
+            return MAPPER.readValue(json, targetType);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalArgumentException("Could not parse JSON data", exception);
+        }
+    }
+
     public static JsonNode nullNode() {
         return MAPPER.nullNode();
     }
