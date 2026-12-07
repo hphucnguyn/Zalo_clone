@@ -4,6 +4,7 @@ import com.example.zalo.client.net.TcpClient;
 import com.example.zalo.client.service.ChatClient;
 import com.example.zalo.client.service.FriendClient;
 import com.example.zalo.client.ui.component.ConversationCell;
+import com.example.zalo.client.ui.component.EmojiPicker;
 import com.example.zalo.client.ui.component.ProfileDialog;
 import com.example.zalo.client.ui.component.SettingsDialog;
 import com.example.zalo.client.util.UiThread;
@@ -26,8 +27,6 @@ import javafx.scene.layout.VBox;
 import javafx.scene.shape.Circle;
 import javafx.stage.Stage;
 import javafx.stage.FileChooser;
-import javafx.scene.layout.GridPane;
-import javafx.stage.Popup;
 
 import java.io.File;
 import java.io.IOException;
@@ -604,53 +603,12 @@ public final class MainController {
         statusLabel.setText("Đã ghim tin nhắn vào đầu hội thoại.");
     }
 
-        @FXML
+    @FXML
     private void handleInsertEmoji() {
-        // 1. Tạo một cửa sổ nhỏ (Popup)
-        Popup popup = new Popup();
-        
-        // 2. Tạo một lưới (GridPane) để chứa các nút Emoji
-        GridPane emojiGrid = new GridPane();
-        emojiGrid.setHgap(5);
-        emojiGrid.setVgap(5);
-        emojiGrid.setStyle("-fx-padding: 10; -fx-background-color: white; -fx-border-color: #ccc; -fx-background-radius: 10; -fx-effect: dropshadow(three-pass-box, rgba(0,0,0,0.2), 10, 0, 0, 0);");
-
-        // 3. Danh sách các Emoji (bạn có thể thêm tùy thích)
-        String[] emojis = {"😀", "😂", "❤️", "👍", "😎", "😭", "😡", "🎉", "🔥", "🙏", 
-                           "😍", "🤔", "😅", "💔", "💯", "✨", "🥰", "😴", "🤩", "👏"};
-        
-        int col = 0;
-        int row = 0;
-        
-        // 4. Vòng lặp tạo nút cho từng Emoji
-        for (String emo : emojis) {
-            Button emojiBtn = new Button(emo);
-            emojiBtn.setStyle("-fx-font-size: 20px; -fx-background-color: transparent; -fx-cursor: hand; -fx-padding: 5;");
-            
-            // Bấm vào emoji nào thì chèn vào ô chat
-            emojiBtn.setOnAction(e -> {
-                messageField.appendText(emo);
-                messageField.requestFocus(); // Đưa con trỏ về ô chat
-                popup.hide(); // Ẩn bảng emoji đi
-            });
-            
-            emojiGrid.add(emojiBtn, col, row);
-            col++;
-            if (col == 5) { // Cứ 5 con thì xuống dòng
-                col = 0;
-                row++;
-            }
-        }
-
-        // 5. Gắn lưới vào Popup
-        popup.getContent().add(emojiGrid);
-        
-        // 6. Hiển thị Popup ngay phía trên nút Emoji
-        if (btnEmoji != null && btnEmoji.getScene() != null && btnEmoji.getScene().getWindow() != null) {
-            popup.show(btnEmoji, 
-                       btnEmoji.localToScreen(0, 0).getX(), 
-                       btnEmoji.localToScreen(0, 0).getY() - 130); 
-        }
+        EmojiPicker.show(btnEmoji, emoji -> {
+            messageField.replaceSelection(emoji);
+            messageField.requestFocus();
+        });
     }
 
     @FXML

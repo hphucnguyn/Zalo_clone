@@ -154,13 +154,7 @@ public final class MessageCell extends ListCell<MessageDto> {
     }
 
     private Node messageContent(MessageDto message) {
-        if (message.attachment() == null) {
-            Label text = new Label(message.content());
-            text.setWrapText(true);
-            text.setMaxWidth(380);
-            text.setStyle("-fx-font-size: 14px; -fx-text-fill: #222;");
-            return text;
-        }
+        if (message.attachment() == null) return EmojiImages.message(message.content());
         AttachmentKind kind = message.attachment().kind();
 
         Label name = new Label(message.attachment().fileName());
