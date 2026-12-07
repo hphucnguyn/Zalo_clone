@@ -20,6 +20,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -143,9 +144,17 @@ public final class MessageCache implements AutoCloseable {
     }
 
     public CompletableFuture<Void> saveMessages(List<MessageDto> messages) {
+        return saveMessages(messages, 0, -1);
+    }
+
+    public CompletableFuture<Void> saveHistoryPage(long conversationId, List<MessageDto> messages, long checkpoint) {
+        return saveMessages(messages, conversationId, checkpoint);
+    }
+
+    private CompletableFuture<Void> saveMessages(List<MessageDto> messages, long conversationId, long checkpoint) {
         List<MessageDto> copy = List.copyOf(messages);
         return submit(() -> {
-            if (copy.isEmpty()) {
+            if (copy.isEmpty() && checkpoint < 0) {
                 return null;
             }
             try (Connection connection = connect()) {
@@ -174,6 +183,16 @@ public final class MessageCache implements AutoCloseable {
                     insert.executeBatch();
                     sync.executeBatch();
                     trimConversations(connection, copy);
+                    if (checkpoint >= 0) {
+                        try (PreparedStatement statement = connection.prepareStatement("""
+                                INSERT INTO history_checkpoint (conversation_id, last_synced_id) VALUES (?, ?)
+                                ON CONFLICT(conversation_id) DO UPDATE SET last_synced_id = MAX(last_synced_id, excluded.last_synced_id)
+                                """)) {
+                            statement.setLong(1, conversationId);
+                            statement.setLong(2, checkpoint);
+                            statement.executeUpdate();
+                        }
+                    }
                     connection.commit();
                 } catch (SQLException exception) {
                     connection.rollback();
@@ -181,6 +200,32 @@ public final class MessageCache implements AutoCloseable {
                 }
             }
             return null;
+        });
+    }
+
+    public CompletableFuture<OptionalLong> loadHistoryCheckpoint(long conversationId) {
+        return submit(() -> {
+            try (Connection connection = connect(); PreparedStatement statement = connection.prepareStatement(
+                    "SELECT last_synced_id FROM history_checkpoint WHERE conversation_id = ?")) {
+                statement.setLong(1, conversationId);
+                try (ResultSet result = statement.executeQuery()) {
+                    return result.next() ? OptionalLong.of(result.getLong(1)) : OptionalLong.empty();
+                }
+            }
+        });
+    }
+
+    public CompletableFuture<List<MessageDto>> loadConversationPreviews() {
+        return submit(() -> {
+            try (Connection connection = connect(); PreparedStatement statement = connection.prepareStatement("""
+                    SELECT m.id, m.conversation_id, m.sender_id, m.sender_name, m.content, m.sent_at
+                    FROM cached_conversations c JOIN cached_messages m ON m.id = (
+                        SELECT id FROM cached_messages WHERE conversation_id = c.id ORDER BY id DESC LIMIT 1)
+                    """); ResultSet rows = statement.executeQuery()) {
+                List<MessageDto> previews = new ArrayList<>();
+                while (rows.next()) previews.add(readMessage(rows));
+                return previews;
+            }
         });
     }
 
@@ -220,6 +265,11 @@ public final class MessageCache implements AutoCloseable {
 
     private void initialize() {
         try (Connection connection = connect(); Statement statement = connection.createStatement()) {
+            connection.setAutoCommit(false);
+            boolean migrateHistory;
+            try (ResultSet tables = statement.executeQuery("SELECT 1 FROM sqlite_master WHERE name = 'history_checkpoint' AND type = 'table'")) {
+                migrateHistory = !tables.next();
+            }
             String sql = readSchema();
             for (String fragment : sql.split(";")) {
                 if (!fragment.isBlank()) {
@@ -230,6 +280,14 @@ public final class MessageCache implements AutoCloseable {
             ensureConversationColumn(connection, "counterpart_username", "TEXT");
             ensureConversationColumn(connection, "counterpart_display_name", "TEXT");
             ensureConversationColumn(connection, "members_json", "TEXT");
+            if (migrateHistory) {
+                // Legacy caches could advance their cursor on a live packet even with missing messages.
+                statement.executeUpdate("""
+                        INSERT INTO history_checkpoint (conversation_id, last_synced_id)
+                        SELECT conversation_id, MAX(MIN(id) - 1, 0) FROM cached_messages GROUP BY conversation_id
+                        """);
+            }
+            connection.commit();
         } catch (SQLException exception) {
             throw new IllegalStateException("Could not initialize local message cache", exception);
         }

@@ -305,6 +305,13 @@ class ChatServerIntegrationTest {
                     "conversationId", conversationId, "afterId", latestId, "limit", 50))));
             Packet newer = JsonUtil.fromJson(read(alice));
             assertEquals(0, newer.data().path("messages").size());
+
+            write(alice, JsonUtil.toJson(Packet.of(MessageType.HISTORY_REQUEST, "from-empty-checkpoint", Map.of(
+                    "conversationId", conversationId, "afterId", 0, "limit", 2))));
+            Packet fromEmptyCheckpoint = readUntilType(alice, MessageType.HISTORY_RESPONSE);
+            assertEquals(true, fromEmptyCheckpoint.data().path("hasMore").asBoolean());
+            assertEquals("message-1", fromEmptyCheckpoint.data().path("messages").get(0).path("content").asText());
+            assertEquals("message-2", fromEmptyCheckpoint.data().path("messages").get(1).path("content").asText());
         }
     }
 
@@ -538,7 +545,7 @@ class ChatServerIntegrationTest {
                 long conversationId, long beforeId, long afterId, int limit) {
             java.util.stream.Stream<StoredMessage> stream = messages.stream()
                     .filter(message -> message.conversationId == conversationId);
-            if (afterId > 0) {
+            if (afterId >= 0) {
                 stream = stream.filter(message -> message.id > afterId).sorted(java.util.Comparator.comparingLong(message -> message.id));
             } else {
                 stream = stream.filter(message -> beforeId <= 0 || message.id < beforeId)

@@ -168,7 +168,8 @@ public final class MainController {
         conversationsView.setPlaceholder(emptyConvLabel);
         conversationsView.setItems(conversations);
         conversationsView.setCellFactory(ignored ->
-                new ConversationCell(chatClient::messages, chatClient::isOnline));
+                new ConversationCell(chatClient::latestMessage, chatClient::isOnline));
+        chatClient.loadCachedPreviews().thenRun(() -> UiThread.run(conversationsView::refresh));
         conversationsView.getSelectionModel().selectedItemProperty().addListener((obs, oldVal, newVal) -> {
             if (!updatingConversations && newVal != null) {
                 activateConversation(newVal);

@@ -22,13 +22,18 @@ public class MessageRepository {
     }
 
     public long insertText(long conversationId, long senderId, String content, long sentAt) {
-        String sql = "INSERT INTO messages (conversation_id, sender_id, message_type, content, sent_at) VALUES (?, ?, 'TEXT', ?, ?)";
+        String sql = """
+                INSERT INTO messages (conversation_id, sender_id, message_type, content, sent_at)
+                SELECT id, ?, 'TEXT', ?, ? FROM (
+                    SELECT id FROM conversations WHERE id = ? FOR NO KEY UPDATE
+                ) locked_conversation
+                """;
         try (Connection connection = dataSource.getConnection();
              PreparedStatement statement = connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
-            statement.setLong(1, conversationId);
-            statement.setLong(2, senderId);
-            statement.setString(3, content);
-            statement.setLong(4, sentAt);
+            statement.setLong(1, senderId);
+            statement.setString(2, content);
+            statement.setLong(3, sentAt);
+            statement.setLong(4, conversationId);
             statement.executeUpdate();
             try (ResultSet keys = statement.getGeneratedKeys()) {
                 if (!keys.next()) {
@@ -43,7 +48,7 @@ public class MessageRepository {
 
     /** Loads one cursor page plus one sentinel row so callers can determine whether older messages exist. */
     public List<MessageDto> findPage(long conversationId, long beforeId, long afterId, int limit) {
-        boolean loadingNewer = afterId > 0;
+        boolean loadingNewer = afterId >= 0;
         String cursorClause = loadingNewer ? "AND m.id > ?" : beforeId > 0 ? "AND m.id < ?" : "";
         String order = loadingNewer ? "ASC" : "DESC";
         String sql = """

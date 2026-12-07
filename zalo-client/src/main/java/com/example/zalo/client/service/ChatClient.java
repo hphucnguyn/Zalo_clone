@@ -13,6 +13,8 @@ import com.example.zalo.common.util.JsonUtil;
 import java.io.IOException;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
+import java.util.OptionalLong;
 import java.util.HashSet;
 import java.util.HashMap;
 import java.util.Set;
@@ -20,6 +22,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 import java.util.function.BiConsumer;
@@ -37,7 +40,9 @@ public final class ChatClient {
     private final Set<Long> discoveringConversations = new HashSet<>();
     private final CopyOnWriteArrayList<Consumer<List<ConversationDto>>> conversationConsumers = new CopyOnWriteArrayList<>();
     private final CopyOnWriteArrayList<BiConsumer<Long, String>> systemConsumers = new CopyOnWriteArrayList<>();
-    private final ConcurrentMap<Long, CopyOnWriteArrayList<MessageDto>> messagesByConversation = new ConcurrentHashMap<>();
+    private final ConcurrentMap<Long, NavigableMap<Long, MessageDto>> messagesByConversation = new ConcurrentHashMap<>();
+    private final ConcurrentMap<Long, Long> historyCheckpoints = new ConcurrentHashMap<>();
+    private final ConcurrentMap<Long, CompletableFuture<Long>> historySyncs = new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<Consumer<MessageDto>> messageConsumers = new CopyOnWriteArrayList<>();
     private final ConcurrentMap<Long, MessageStatus> statusesByMessage = new ConcurrentHashMap<>();
     private final ConcurrentMap<Long, Boolean> presenceByUser = new ConcurrentHashMap<>();
@@ -82,14 +87,27 @@ public final class ChatClient {
         return request(MessageType.LIST_CONVERSATIONS, Map.of(), pendingLists);
     }
 
-    public CompletableFuture<HistoryPage> requestHistory(long conversationId, long beforeId, long afterId, int limit) {
+    public CompletableFuture<HistoryPage> loadOlderMessages(long conversationId, long beforeId, int limit) {
+        return fetchHistory(conversationId, beforeId, -1, limit, false).thenApply(page -> {
+            mergeMessages(page.messages());
+            saveToCache(page.messages());
+            return page;
+        });
+    }
+
+    public CompletableFuture<Boolean> hasOlderMessages(long conversationId, long beforeId) {
+        return fetchHistory(conversationId, beforeId, -1, 1, true).thenApply(page -> !page.messages().isEmpty());
+    }
+
+    private CompletableFuture<HistoryPage> fetchHistory(long conversationId, long beforeId, long afterId, int limit, boolean checkOnly) {
         Map<String, Object> data = new HashMap<>();
         data.put("conversationId", conversationId);
         data.put("limit", limit);
+        if (checkOnly) data.put("checkOnly", true);
         if (beforeId > 0) {
             data.put("beforeId", beforeId);
         }
-        if (afterId > 0) {
+        if (afterId >= 0) {
             data.put("afterId", afterId);
         }
         return request(MessageType.HISTORY_REQUEST, data, pendingHistory);
@@ -128,18 +146,67 @@ public final class ChatClient {
         return cache.loadConversations();
     }
 
-    public CompletableFuture<HistoryPage> syncNewMessages(long conversationId, int limit) {
+    public CompletableFuture<Void> loadCachedPreviews() {
         MessageCache cache = messageCache;
-        if (cache == null) {
-            long latest = messages(conversationId).stream().mapToLong(MessageDto::id).max().orElse(0);
-            return requestHistory(conversationId, 0, latest, limit);
-        }
-        return cache.lastMessageId(conversationId)
-                .thenCompose(lastId -> requestHistory(conversationId, 0, lastId, limit));
+        return cache == null ? CompletableFuture.completedFuture(null)
+                : cache.loadConversationPreviews().thenAccept(this::mergeMessages);
+    }
+
+    /** Returns the oldest ID of an initial recent page, or zero when continuing an established checkpoint. */
+    public CompletableFuture<Long> syncNewMessages(long conversationId, int limit) {
+        CompletableFuture<Long> result = new CompletableFuture<>();
+        CompletableFuture<Long> running = historySyncs.putIfAbsent(conversationId, result);
+        if (running != null) return running;
+
+        historyCheckpoint(conversationId).thenCompose(checkpoint -> {
+            if (checkpoint.isPresent()) return fetchMissedMessages(conversationId, checkpoint.getAsLong(), limit);
+            return fetchHistory(conversationId, 0, -1, limit, false).thenCompose(page ->
+                    saveHistoryPage(conversationId, page.messages(), 0).thenApply(ignored ->
+                            page.messages().isEmpty() ? 0L : page.messages().get(0).id()));
+        }).whenComplete((oldest, error) -> {
+            historySyncs.remove(conversationId, result);
+            if (error == null) result.complete(oldest);
+            else result.completeExceptionally(error);
+        });
+        return result;
+    }
+
+    private CompletableFuture<OptionalLong> historyCheckpoint(long conversationId) {
+        Long checkpoint = historyCheckpoints.get(conversationId);
+        if (checkpoint != null) return CompletableFuture.completedFuture(OptionalLong.of(checkpoint));
+        MessageCache cache = messageCache;
+        return cache == null ? CompletableFuture.completedFuture(OptionalLong.empty())
+                : cache.loadHistoryCheckpoint(conversationId);
+    }
+
+    private CompletableFuture<Long> fetchMissedMessages(long conversationId, long afterId, int limit) {
+        return fetchHistory(conversationId, 0, afterId, limit, false).thenCompose(page -> {
+            if (page.messages().isEmpty()) {
+                return page.hasMore() ? CompletableFuture.failedFuture(new IOException("Server did not advance history cursor"))
+                        : CompletableFuture.completedFuture(0L);
+            }
+            long last = page.messages().get(page.messages().size() - 1).id();
+            if (last <= afterId) return CompletableFuture.failedFuture(new IOException("Server did not advance history cursor"));
+            return saveHistoryPage(conversationId, page.messages(), afterId).thenCompose(ignored ->
+                    page.hasMore() ? fetchMissedMessages(conversationId, last, limit) : CompletableFuture.completedFuture(0L));
+        });
+    }
+
+    private CompletableFuture<Void> saveHistoryPage(long conversationId, List<MessageDto> messages, long previousCheckpoint) {
+        long checkpoint = messages.isEmpty() ? previousCheckpoint : messages.get(messages.size() - 1).id();
+        mergeMessages(messages);
+        MessageCache cache = messageCache;
+        CompletableFuture<Void> saved = cache == null ? CompletableFuture.completedFuture(null)
+                : cache.saveHistoryPage(conversationId, messages, checkpoint);
+        return saved.thenRun(() -> historyCheckpoints.merge(conversationId, checkpoint, Math::max));
     }
 
     public void attachCache(MessageCache cache) {
         this.messageCache = cache;
+        if (cache != null) {
+            saveToCache(messagesByConversation.values().stream().flatMap(messages -> messages.values().stream()).toList());
+        }
+
     }
 
     public void resetSession() {
@@ -149,6 +216,12 @@ public final class ChatClient {
         pendingDirects.clear();
         pendingHistory.clear();
         pendingGroups.clear();
+        knownConversations.clear();
+        discoveringConversations.clear();
+        pendingLists.clear();
+        pendingMembershipChanges.clear();
+        historyCheckpoints.clear();
+        historySyncs.clear();
         currentUser = null;
     }
 
@@ -193,33 +266,15 @@ public final class ChatClient {
         }
     }
 
-        public List<MessageDto> messages(long conversationId) {
-        // 1. Lấy dữ liệu từ RAM (nếu có tin nhắn mới vừa gửi/nhận)
-        List<MessageDto> inMemory = messagesByConversation.getOrDefault(conversationId, new CopyOnWriteArrayList<>());
-        
-        // 2. Nếu RAM có dữ liệu, trả về luôn
-        if (!inMemory.isEmpty()) {
-            return List.copyOf(inMemory);
-        }
-        
-        // 3. Nếu RAM trống (vừa mới đăng nhập), đọc từ SQLite lên
-        MessageCache cache = this.messageCache;
-        if (cache != null) {
-            try {
-                // Gọi loadRecent và chờ kết quả (chờ tối đa 1 giây để không bị treo giao diện)
-                List<MessageDto> fromDb = cache.loadRecent(conversationId, 50).get(1, java.util.concurrent.TimeUnit.SECONDS);
-                if (!fromDb.isEmpty()) {
-                    // Lưu lại vào RAM để lần sau lấy cho nhanh
-                    mergeMessages(fromDb); 
-                    return fromDb;
-                }
-            } catch (Exception e) {
-                // Bỏ qua lỗi timeout để không treo app
-            }
-        }
-        
-        // 4. Nếu cả 2 đều rỗng, trả về danh sách rỗng
-        return List.of();
+    public List<MessageDto> messages(long conversationId) {
+        NavigableMap<Long, MessageDto> messages = messagesByConversation.get(conversationId);
+        return messages == null ? List.of() : List.copyOf(messages.values());
+    }
+
+    public MessageDto latestMessage(long conversationId) {
+        NavigableMap<Long, MessageDto> messages = messagesByConversation.get(conversationId);
+        Map.Entry<Long, MessageDto> latest = messages == null ? null : messages.lastEntry();
+        return latest == null ? null : latest.getValue();
     }
 
     public void addMessageConsumer(Consumer<MessageDto> consumer) {
@@ -333,8 +388,6 @@ public final class ChatClient {
             }
             List<MessageDto> messages = new java.util.ArrayList<>();
             packet.data().path("messages").forEach(node -> messages.add(JsonUtil.treeToValue(node, MessageDto.class)));
-            mergeMessages(messages);
-            saveToCache(messages);
             pending.complete(new HistoryPage(List.copyOf(messages), packet.data().path("hasMore").asBoolean(false)));
         }
     }
@@ -368,14 +421,8 @@ public final class ChatClient {
     }
 
     private boolean mergeMessage(MessageDto message) {
-        CopyOnWriteArrayList<MessageDto> conversationMessages = messagesByConversation
-                .computeIfAbsent(message.conversationId(), ignored -> new CopyOnWriteArrayList<>());
-        if (conversationMessages.stream().anyMatch(existing -> existing.id() == message.id())) {
-            return false;
-        }
-        conversationMessages.add(message);
-        conversationMessages.sort(java.util.Comparator.comparingLong(MessageDto::id));
-        return true;
+        return messagesByConversation.computeIfAbsent(message.conversationId(), ignored -> new ConcurrentSkipListMap<>())
+                .putIfAbsent(message.id(), message) == null;
     }
 
     private void saveToCache(List<MessageDto> messages) {

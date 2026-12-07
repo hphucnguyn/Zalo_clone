@@ -23,8 +23,14 @@ CREATE TABLE IF NOT EXISTS cached_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_cmsg_conv ON cached_messages(conversation_id, id DESC);
 
--- moc dong bo: lan sau chi xin tin co id > last_message_id
+-- Tin co ID lon nhat tu moi nguon, ke ca goi tin den truc tiep.
 CREATE TABLE IF NOT EXISTS sync_state (
   conversation_id INTEGER PRIMARY KEY,
   last_message_id INTEGER NOT NULL DEFAULT 0
+);
+
+-- Moc lien tuc da doc theo thu tu tu server. Goi tin truc tiep khong thay doi moc nay.
+CREATE TABLE IF NOT EXISTS history_checkpoint (
+  conversation_id INTEGER PRIMARY KEY,
+  last_synced_id  INTEGER NOT NULL
 );

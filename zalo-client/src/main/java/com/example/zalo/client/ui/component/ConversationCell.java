@@ -17,7 +17,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.List;
 import java.util.function.Function;
 
 /**
@@ -40,13 +39,13 @@ public final class ConversationCell extends ListCell<ConversationDto> {
             "#14b8a6", "#f59e0b", "#06b6d4", "#10b981"
     };
 
-    private final Function<Long, List<MessageDto>> messagesProvider;
+    private final Function<Long, MessageDto> latestMessage;
     private final Function<Long, Boolean> presenceProvider;
 
     public ConversationCell(
-            Function<Long, List<MessageDto>> messagesProvider,
+            Function<Long, MessageDto> latestMessage,
             Function<Long, Boolean> presenceProvider) {
-        this.messagesProvider = messagesProvider;
+        this.latestMessage = latestMessage;
         this.presenceProvider = presenceProvider;
         setStyle("-fx-background-color: transparent; -fx-padding: 0;");
     }
@@ -91,12 +90,11 @@ public final class ConversationCell extends ListCell<ConversationDto> {
         nameLabel.setMaxWidth(160);
 
         // Last message & time
-        List<MessageDto> msgs = messagesProvider.apply(item.id());
+        MessageDto last = latestMessage.apply(item.id());
         String snippet = "Chưa có tin nhắn";
         String timeStr = "";
 
-        if (msgs != null && !msgs.isEmpty()) {
-            MessageDto last = msgs.get(msgs.size() - 1);
+        if (last != null) {
             snippet = (last.senderName() != null ? last.senderName() + ": " : "") + last.content();
             timeStr = formatTime(last.sentAt());
         }

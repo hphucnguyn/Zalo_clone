@@ -13,10 +13,13 @@ import javafx.scene.control.ListView;
 import javafx.scene.control.TextField;
 
 import java.io.IOException;
+import java.util.HashMap;
+import java.util.Map;
 import com.example.zalo.common.model.UserDto;
 
 /** Controls the active conversation section of the main screen. */
 public final class ChatController {
+    private static final int HISTORY_PAGE_SIZE = 50;
 
     private final ChatClient chatClient;
     private final ObservableList<MessageDto> visibleMessages = FXCollections.observableArrayList();
@@ -27,6 +30,8 @@ public final class ChatController {
     private Button loadOlderButton;
     private Label conversationLabel;
     private Label statusLabel;
+    private final Map<Long, Long> historyWindowStarts = new HashMap<>();
+    private long historySelection;
 
     private final UserDto currentUser;
 
@@ -58,25 +63,27 @@ public final class ChatController {
     }
 
     public void showConversation(ConversationDto conversation) {
+        long selection = ++historySelection;
         activeConversation = conversation;
         refreshConversationHeader();
         visibleMessages.clear();
         sendButton.setDisable(false);
         loadOlderButton.setDisable(true);
-        chatClient.loadCachedMessages(conversation.id(), 50).whenComplete((messages, exception) -> UiThread.run(() -> {
-            if (!isActive(conversation)) {
+        chatClient.loadCachedMessages(conversation.id(), HISTORY_PAGE_SIZE).whenComplete((messages, exception) -> UiThread.run(() -> {
+            if (historySelection != selection) {
                 return;
             }
-            refreshVisibleMessages();
-            chatClient.syncNewMessages(conversation.id(), 50).whenComplete((page, syncError) -> UiThread.run(() -> {
-                if (!isActive(conversation)) {
+            refreshVisibleMessages(true);
+            chatClient.syncNewMessages(conversation.id(), HISTORY_PAGE_SIZE).whenComplete((initialOldest, syncError) -> UiThread.run(() -> {
+                if (syncError == null && initialOldest > 0) historyWindowStarts.put(conversation.id(), initialOldest);
+                if (historySelection != selection) {
                     return;
                 }
+                refreshVisibleMessages(true);
                 if (syncError == null) {
-                    refreshVisibleMessages();
-                    loadOlderButton.setDisable(!page.hasMore());
+                    updateOlderAvailability(conversation.id(), selection);
                 } else {
-                    statusLabel.setText("Đang offline: hiển thị lịch sử đã lưu.");
+                    statusLabel.setText("Không thể đồng bộ thêm tin nhắn. Đang hiển thị lịch sử đã tải.");
                 }
             }));
         }));
@@ -90,6 +97,7 @@ public final class ChatController {
     }
 
     public void clearConversation() {
+        historySelection++;
         activeConversation = null;
         visibleMessages.clear();
         messageField.clear();
@@ -102,15 +110,31 @@ public final class ChatController {
         if (activeConversation == null || visibleMessages.isEmpty()) {
             return;
         }
+        ConversationDto conversation = activeConversation;
+        long selection = historySelection;
         long beforeId = visibleMessages.get(0).id();
         loadOlderButton.setDisable(true);
-        chatClient.requestHistory(activeConversation.id(), beforeId, 0, 50).whenComplete((page, error) -> UiThread.run(() -> {
-            if (activeConversation == null || error != null) {
+        chatClient.loadOlderMessages(conversation.id(), beforeId, HISTORY_PAGE_SIZE).whenComplete((page, error) -> UiThread.run(() -> {
+            if (error == null && !page.messages().isEmpty()) {
+                historyWindowStarts.merge(conversation.id(), page.messages().get(0).id(), Math::min);
+            }
+            if (historySelection != selection) return;
+            if (error != null) {
                 statusLabel.setText("Không thể tải thêm lịch sử.");
+                loadOlderButton.setDisable(false);
                 return;
             }
-            refreshVisibleMessages();
+            refreshVisibleMessages(false);
+            messagesView.scrollTo(0);
             loadOlderButton.setDisable(!page.hasMore());
+        }));
+    }
+
+    private void updateOlderAvailability(long conversationId, long selection) {
+        if (visibleMessages.isEmpty()) return;
+        long beforeId = visibleMessages.get(0).id();
+        chatClient.hasOlderMessages(conversationId, beforeId).whenComplete((hasOlder, error) -> UiThread.run(() -> {
+            if (historySelection == selection && error == null) loadOlderButton.setDisable(!hasOlder);
         }));
     }
 
@@ -127,13 +151,13 @@ public final class ChatController {
     }
 
     private void receiveMessage(MessageDto message) {
-        if (activeConversation != null && message.conversationId() == activeConversation.id()) {
-            UiThread.run(() -> {
-                visibleMessages.add(message);
+        UiThread.run(() -> {
+            if (activeConversation != null && message.conversationId() == activeConversation.id()) {
+                refreshVisibleMessages(false);
                 messagesView.scrollTo(message);
                 chatClient.markSeen(message);
-            });
-        }
+            }
+        });
     }
 
     public ConversationDto activeConversation() {
@@ -144,12 +168,14 @@ public final class ChatController {
         return activeConversation != null && activeConversation.id() == conversation.id();
     }
 
-    private void refreshVisibleMessages() {
+    private void refreshVisibleMessages(boolean scrollToLatest) {
         if (activeConversation == null) {
             return;
         }
-        visibleMessages.setAll(chatClient.messages(activeConversation.id()));
-        if (!visibleMessages.isEmpty()) {
+        long id = activeConversation.id();
+        long start = historyWindowStarts.getOrDefault(id, 0L);
+        visibleMessages.setAll(chatClient.messages(id).stream().filter(message -> message.id() >= start).toList());
+        if (scrollToLatest && !visibleMessages.isEmpty()) {
             messagesView.scrollTo(visibleMessages.get(visibleMessages.size() - 1));
         }
     }

@@ -29,7 +29,7 @@ public final class HistoryHandler implements PacketHandler {
                     session.authenticatedUser(),
                     packet.data().path("conversationId").asLong(-1),
                     packet.data().path("beforeId").asLong(0),
-                    packet.data().path("afterId").asLong(0),
+                    packet.data().path("afterId").asLong(-1),
                     packet.data().path("limit").asInt(50));
             packetWriter.write(session, Packet.of(MessageType.HISTORY_RESPONSE, packet.requestId(), Map.of(
                     "messages", page.messages(),

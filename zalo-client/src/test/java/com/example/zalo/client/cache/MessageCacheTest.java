@@ -55,4 +55,40 @@ class MessageCacheTest {
             assertEquals(messages, restored);
         }
     }
+
+    @Test
+    void realtimeMessageCannotAdvanceHistoryCheckpointPastMissedMessages() throws Exception {
+        Path directory = Files.createTempDirectory("zalo-history-checkpoint-");
+        try (MessageCache cache = MessageCache.open(directory, "an", 100)) {
+            cache.saveHistoryPage(7, List.of(), 0).get(3, TimeUnit.SECONDS);
+            cache.saveMessages(List.of(new MessageDto(120, 7, 2, "Bình", "Realtime", 1_000)))
+                    .get(3, TimeUnit.SECONDS);
+            assertEquals(120, cache.lastMessageId(7).get(3, TimeUnit.SECONDS));
+        }
+        try (MessageCache cache = MessageCache.open(directory, "an", 100)) {
+            assertEquals(0, cache.loadHistoryCheckpoint(7).get(3, TimeUnit.SECONDS).orElseThrow());
+            cache.saveHistoryPage(7, List.of(new MessageDto(60, 7, 2, "Bình", "Catch-up", 500)), 60)
+                    .get(3, TimeUnit.SECONDS);
+            assertEquals(60, cache.loadHistoryCheckpoint(7).get(3, TimeUnit.SECONDS).orElseThrow());
+            assertEquals(List.of(60L, 120L), cache.loadRecent(7, 50).get(3, TimeUnit.SECONDS)
+                    .stream().map(MessageDto::id).toList());
+        }
+    }
+
+    @Test
+    void migratesLegacyHistoryFromBeforeItsEarliestCachedMessage() throws Exception {
+        Path directory = Files.createTempDirectory("zalo-legacy-history-");
+        try (MessageCache cache = MessageCache.open(directory, "an", 100)) {
+            cache.saveMessages(List.of(new MessageDto(40, 7, 1, "An", "Cũ", 1_000),
+                    new MessageDto(120, 7, 2, "Bình", "Trực tiếp", 2_000))).get(3, TimeUnit.SECONDS);
+        }
+        try (var sqlite = java.sql.DriverManager.getConnection("jdbc:sqlite:" + directory.resolve("an.db"));
+             var statement = sqlite.createStatement()) {
+            statement.execute("DROP TABLE history_checkpoint");
+        }
+        try (MessageCache cache = MessageCache.open(directory, "an", 100)) {
+            assertEquals(39, cache.loadHistoryCheckpoint(7).get(3, TimeUnit.SECONDS).orElseThrow());
+            assertEquals(120, cache.lastMessageId(7).get(3, TimeUnit.SECONDS));
+        }
+    }
 }

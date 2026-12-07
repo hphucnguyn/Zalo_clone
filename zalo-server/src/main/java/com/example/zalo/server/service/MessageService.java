@@ -76,14 +76,14 @@ public final class MessageService {
         if (!conversationRepository.isMember(conversationId, user.id())) {
             throw new UnauthorizedConversationException();
         }
-        if (beforeId > 0 && afterId > 0) {
+        if (beforeId > 0 && afterId >= 0) {
             throw new IllegalArgumentException("Only one history cursor may be supplied");
         }
         int limit = Math.max(1, Math.min(requestedLimit, 100));
         List<MessageDto> rowsWithSentinel = messageRepository.findPage(conversationId, beforeId, afterId, limit);
         boolean hasMore = rowsWithSentinel.size() > limit;
         List<MessageDto> messages = new ArrayList<>(hasMore ? rowsWithSentinel.subList(0, limit) : rowsWithSentinel);
-        if (afterId == 0) {
+        if (afterId < 0) {
             Collections.reverse(messages);
         }
         return new HistoryPage(List.copyOf(messages), hasMore);
