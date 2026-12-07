@@ -20,6 +20,7 @@ import javafx.scene.layout.VBox;
 import javafx.scene.shape.Circle;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.concurrent.CompletableFuture;
@@ -40,6 +41,7 @@ public final class MessageCell extends ListCell<MessageDto> {
 
     private static final DateTimeFormatter TIME_FMT =
             DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault());
+    private static final DateTimeFormatter DATE_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     // Avatar colours by sender-id hash (simple palette)
     private static final String[] AVATAR_COLORS = {
@@ -83,11 +85,32 @@ public final class MessageCell extends ListCell<MessageDto> {
             return;
         }
 
-        boolean isSent = msg.senderId() == currentUserId;
-        setGraphic(isSent ? buildSentRow(msg) : buildReceivedRow(msg));
+        HBox row = msg.senderId() == currentUserId ? buildSentRow(msg) : buildReceivedRow(msg);
+        LocalDate date = dayOf(msg);
+        int index = getIndex();
+        LocalDate previousDay = index > 0 && index < getListView().getItems().size()
+                ? dayOf(getListView().getItems().get(index - 1)) : null;
+        if (!date.equals(previousDay)) {
+            setGraphic(new VBox(6, dateSeparator(date, msg.id()), row));
+        } else {
+            setGraphic(row);
+        }
     }
 
-    // ── Sent bubble (right-aligned) ──────────────────────────────────────────
+    private static LocalDate dayOf(MessageDto message) {
+        return Instant.ofEpochMilli(message.sentAt()).atZone(ZoneId.systemDefault()).toLocalDate();
+    }
+
+    private static Node dateSeparator(LocalDate date, long messageId) {
+        LocalDate today = LocalDate.now();
+        String prefix = date.equals(today) ? "Hôm nay · " : date.equals(today.minusDays(1)) ? "Hôm qua · " : "";
+        Label label = new Label(prefix + DATE_FMT.format(date));
+        label.setId("message-date-" + messageId);
+        label.setStyle("-fx-background-color: #e2e8f0; -fx-background-radius: 10; -fx-padding: 3 10; -fx-font-size: 11px; -fx-text-fill: #475569;");
+        HBox separator = new HBox(label);
+        separator.setAlignment(Pos.CENTER);
+        return separator;
+    }
 
     public MessageDto renderedIn(Bounds viewport) {
         if (isEmpty() || !isVisible() || messageBubble == null || messageBubble.getScene() == null) return null;
