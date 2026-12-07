@@ -15,6 +15,7 @@ import javafx.application.Application;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Scene;
 import javafx.stage.Stage;
+import javax.net.ssl.SSLContext;
 
 /** JavaFX entry point for the Zalo Desktop client. */
 public final class ClientMain extends Application {
@@ -26,17 +27,24 @@ public final class ClientMain extends Application {
     private ChatClient chatClient;
     private AuthClient authClient;
     private FriendClient friendClient;
+    private MainController mainController;
+    private SSLContext sslContext;
 
     @Override
     public void start(Stage stage) throws Exception {
         this.stage = stage;
         config = ClientConfig.load();
-        tcpClient = new TcpClient(config, TrustStoreLoader.load(config));
+        sslContext = TrustStoreLoader.load(config);
+        createSession();
+        showLoginScreen();
+    }
+
+    private void createSession() {
+        tcpClient = new TcpClient(config, sslContext);
         authClient = new AuthClient(tcpClient);
-        chatClient = new ChatClient(tcpClient);
+        chatClient = new ChatClient(tcpClient, config.downloadDirectory(), config.uploadChunkBytes());
         friendClient = new FriendClient(tcpClient);
 
-        showLoginScreen();
     }
 
     public void showLoginScreen() {
@@ -100,6 +108,7 @@ public final class ClientMain extends Application {
                 throw new IllegalArgumentException("Unsupported FXML controller: " + type.getName());
             });
             Scene mainScene = new Scene(loader.load());
+            mainController = loader.getController();
             applyStylesheet(mainScene);
             stage.setTitle(config.windowTitle() + " - " + user.displayName());
             stage.setScene(mainScene);
@@ -112,25 +121,25 @@ public final class ClientMain extends Application {
     }
 
     public void logout() {
-        chatClient.resetSession();
-        if (messageCache != null) {
-            try {
-                messageCache.close();
-            } catch (Exception ignored) {
-            }
-            messageCache = null;
-        }
-        tcpClient.resetConnection();
+        stop();
+        createSession();
         showLoginScreen();
     }
 
     @Override
     public void stop() {
+        if (mainController != null) {
+            mainController.closeMedia();
+            mainController = null;
+        }
+        if (chatClient != null) chatClient.close();
         if (tcpClient != null) {
             tcpClient.close();
         }
         if (messageCache != null) {
+            chatClient.attachCache(null);
             messageCache.close();
+            messageCache = null;
         }
     }
 

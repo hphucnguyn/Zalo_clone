@@ -8,6 +8,7 @@ import com.example.zalo.server.handler.LoginHandler;
 import com.example.zalo.server.handler.RegisterHandler;
 import com.example.zalo.server.handler.ConversationHandler;
 import com.example.zalo.server.handler.ChatHandler;
+import com.example.zalo.server.handler.AttachmentHandler;
 import com.example.zalo.server.handler.HistoryHandler;
 import com.example.zalo.server.handler.MarkSeenHandler;
 import com.example.zalo.server.handler.GroupHandler;
@@ -46,6 +47,7 @@ public final class ChatServer implements AutoCloseable {
     private final PacketWriter packetWriter = new PacketWriter();
     private final PacketDispatcher dispatcher;
     private final PresenceService presenceService;
+    private final AttachmentHandler attachmentHandler;
     private final ExecutorService clientExecutor;
     private final ExecutorService acceptExecutor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean running = new AtomicBoolean();
@@ -94,10 +96,18 @@ public final class ChatServer implements AutoCloseable {
                 .register(MessageType.PING, new PingHandler(packetWriter));
         if (conversationService != null && messageService != null) {
             ConversationHandler conversationHandler = new ConversationHandler(conversationService, packetWriter, this.presenceService);
+            ChatHandler chatHandler = new ChatHandler(messageService, sessionRegistry, packetWriter);
+            attachmentHandler = new AttachmentHandler(config, messageService, chatHandler, packetWriter);
             packetDispatcher
                     .register(MessageType.OPEN_DIRECT, conversationHandler)
                     .register(MessageType.LIST_CONVERSATIONS, conversationHandler)
-                    .register(MessageType.SEND_MESSAGE, new ChatHandler(messageService, sessionRegistry, packetWriter))
+                    .register(MessageType.SEND_MESSAGE, chatHandler)
+                    .register(MessageType.FILE_BEGIN, attachmentHandler)
+                    .register(MessageType.FILE_CHUNK, attachmentHandler)
+                    .register(MessageType.FILE_END, attachmentHandler)
+                    .register(MessageType.FILE_CANCEL, attachmentHandler)
+                    .register(MessageType.FILE_DOWNLOAD, attachmentHandler)
+                    .register(MessageType.FILE_PREVIEW, attachmentHandler)
                     .register(MessageType.HISTORY_REQUEST, new HistoryHandler(messageService, packetWriter))
                     .register(MessageType.MARK_SEEN, new MarkSeenHandler(messageService, sessionRegistry, packetWriter));
             if (presenceConversationRepository != null && userRepository != null) {
@@ -109,6 +119,8 @@ public final class ChatServer implements AutoCloseable {
                         .register(MessageType.REMOVE_MEMBER, groupHandler)
                         .register(MessageType.LEAVE_GROUP, groupHandler);
             }
+        } else {
+            attachmentHandler = null;
         }
         if (userRepository != null) {
             FriendHandler friendHandler = new FriendHandler(userRepository,
@@ -168,6 +180,7 @@ public final class ChatServer implements AutoCloseable {
                                 config.protocol().maxLineBytes(),
                                 config.protocol().charset(),
                                 session -> {
+                                    if (attachmentHandler != null) attachmentHandler.closeUpload(session);
                                     if (presenceService != null && sessionRegistry.findByUserId(session.authenticatedUser().id()).isEmpty()) {
                                         presenceService.publish(session.authenticatedUser(), false);
                                     }

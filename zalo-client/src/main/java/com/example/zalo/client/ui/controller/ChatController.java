@@ -1,20 +1,40 @@
 package com.example.zalo.client.ui.controller;
 
 import com.example.zalo.client.service.ChatClient;
+import com.example.zalo.client.service.AttachmentClient.Transfer;
 import com.example.zalo.client.ui.component.MessageCell;
+import com.example.zalo.client.ui.component.InlineMediaPlayer;
+import com.example.zalo.client.ui.component.VoiceComposer;
 import com.example.zalo.client.util.UiThread;
 import com.example.zalo.common.model.ConversationDto;
+import com.example.zalo.common.model.AttachmentKind;
 import com.example.zalo.common.model.MessageDto;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
+import javafx.scene.control.ProgressBar;
 import javafx.scene.control.TextField;
+import javafx.scene.Scene;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
+import javafx.stage.Stage;
 
+import java.awt.Desktop;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.function.Consumer;
 import com.example.zalo.common.model.UserDto;
 
 /** Controls the active conversation section of the main screen. */
@@ -30,8 +50,26 @@ public final class ChatController {
     private Button loadOlderButton;
     private Label conversationLabel;
     private Label statusLabel;
+    private Button attachButton;
+    private HBox transferBar;
+    private Label transferLabel;
+    private ProgressBar transferProgress;
+    private Button cancelTransferButton;
+    private Transfer<?> activeTransfer;
+    private final Map<Long, Path> downloadedFiles = new HashMap<>();
     private final Map<Long, Long> historyWindowStarts = new HashMap<>();
     private long historySelection;
+    private InlineMediaPlayer inlinePlayer;
+    private VoiceComposer voiceComposer;
+    private Stage fullImage;
+    private Button imageButton;
+    private Button videoButton;
+    private final Map<Long, CompletableFuture<Image>> previews = new LinkedHashMap<>(32, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Long, CompletableFuture<Image>> eldest) {
+            return size() > 128;
+        }
+    };
 
     private final UserDto currentUser;
 
@@ -54,7 +92,8 @@ public final class ChatController {
         this.conversationLabel = conversationLabel;
         this.statusLabel = statusLabel;
         messagesView.setItems(visibleMessages);
-        messagesView.setCellFactory(ignored -> new MessageCell(chatClient::status, currentUser.id()));
+        messagesView.setCellFactory(ignored -> new MessageCell(chatClient::status, currentUser.id(),
+                this::downloadFile, this::openFile, downloadedFiles::containsKey, this::showMedia, this::loadPreview));
         sendButton.setDisable(true);
         loadOlderButton.setDisable(true);
         chatClient.addMessageConsumer(this::receiveMessage);
@@ -62,12 +101,40 @@ public final class ChatController {
         chatClient.addPresenceConsumer(ignored -> UiThread.run(this::refreshConversationHeader));
     }
 
+    public void bindMedia(VBox host, Button imageButton, Button videoButton, Button microphone) {
+        this.imageButton = imageButton;
+        this.videoButton = videoButton;
+        inlinePlayer = new InlineMediaPlayer(statusLabel::setText);
+        voiceComposer = new VoiceComposer(microphone,
+                path -> sendAttachment(activeConversation, path, AttachmentKind.SOUND), statusLabel::setText);
+        host.getChildren().addAll(inlinePlayer, voiceComposer);
+        updateAttachmentControls();
+    }
+
+    public void bindAttachments(Button attachButton, HBox transferBar, Label transferLabel,
+                                ProgressBar transferProgress, Button cancelTransferButton) {
+        this.attachButton = attachButton;
+        this.transferBar = transferBar;
+        this.transferLabel = transferLabel;
+        this.transferProgress = transferProgress;
+        this.cancelTransferButton = cancelTransferButton;
+        attachButton.setDisable(true);
+        cancelTransferButton.setOnAction(event -> {
+            if (activeTransfer != null) {
+                cancelTransferButton.setDisable(true);
+                activeTransfer.cancel().run();
+            }
+        });
+    }
+
     public void showConversation(ConversationDto conversation) {
         long selection = ++historySelection;
+        closeMedia();
         activeConversation = conversation;
         refreshConversationHeader();
         visibleMessages.clear();
         sendButton.setDisable(false);
+        updateAttachmentControls();
         loadOlderButton.setDisable(true);
         chatClient.loadCachedMessages(conversation.id(), HISTORY_PAGE_SIZE).whenComplete((messages, exception) -> UiThread.run(() -> {
             if (historySelection != selection) {
@@ -98,10 +165,12 @@ public final class ChatController {
 
     public void clearConversation() {
         historySelection++;
+        closeMedia();
         activeConversation = null;
         visibleMessages.clear();
         messageField.clear();
         sendButton.setDisable(true);
+        updateAttachmentControls();
         loadOlderButton.setDisable(true);
         conversationLabel.setText("Chọn hội thoại");
     }
@@ -148,6 +217,136 @@ public final class ChatController {
         } catch (IOException exception) {
             statusLabel.setText("Không gửi được tin nhắn: mất kết nối server.");
         }
+    }
+
+    public void sendFile(ConversationDto conversation, Path path) {
+        sendAttachment(conversation, path, AttachmentKind.FILE);
+    }
+
+    public CompletableFuture<MessageDto> sendAttachment(ConversationDto conversation, Path path, AttachmentKind kind) {
+        if (activeTransfer != null || conversation == null || !isActive(conversation)) {
+            return CompletableFuture.failedFuture(new IOException("Không thể gửi tệp lúc này."));
+        }
+        Transfer<MessageDto> transfer = chatClient.attachments().upload(conversation.id(), path, kind, this::updateProgress);
+        showTransfer(transfer, "Đang gửi " + path.getFileName(),
+                message -> statusLabel.setText("Đã gửi " + message.attachment().fileName()));
+        return transfer.result();
+    }
+
+    private void downloadFile(MessageDto message) {
+        downloadFile(message, path -> {});
+    }
+
+    private void downloadFile(MessageDto message, Consumer<Path> afterDownload) {
+        if (activeTransfer != null) return;
+        Transfer<Path> transfer = chatClient.attachments().download(message, this::updateProgress);
+        showTransfer(transfer, "Đang tải " + message.attachment().fileName(), path -> {
+            downloadedFiles.put(message.id(), path);
+            statusLabel.setText("Đã tải về " + path.getFileName());
+            messagesView.refresh();
+            afterDownload.accept(path);
+        });
+    }
+
+    private CompletableFuture<Image> loadPreview(MessageDto message) {
+        return previews.computeIfAbsent(message.id(), id -> chatClient.attachments().preview(id)
+                .thenApply(bytes -> new Image(new ByteArrayInputStream(bytes))));
+    }
+
+    private void showMedia(MessageDto message) {
+        Path local = downloadedFiles.get(message.id());
+        if (local == null) downloadFile(message, path -> displayMedia(message, path));
+        else displayMedia(message, local);
+    }
+
+    private void displayMedia(MessageDto message, Path path) {
+        if (activeConversation == null || activeConversation.id() != message.conversationId()) return;
+        AttachmentKind kind = message.attachment().kind();
+        if (kind == AttachmentKind.IMAGE) {
+            showImage(path);
+        } else {
+            inlinePlayer.play(path, kind == AttachmentKind.VIDEO);
+        }
+    }
+
+    private void showImage(Path path) {
+        if (fullImage != null) fullImage.close();
+        Stage viewer = new Stage();
+        fullImage = viewer;
+        viewer.initOwner(messagesView.getScene().getWindow());
+        viewer.setTitle(path.getFileName().toString());
+        Image image = new Image(path.toUri().toString(), 1800, 1400, true, true, true);
+        ImageView view = new ImageView(image);
+        view.setId("fullImageView");
+        view.setPreserveRatio(true);
+        StackPane pane = new StackPane(view);
+        pane.setStyle("-fx-background-color: #18212f;");
+        view.fitWidthProperty().bind(pane.widthProperty().subtract(24));
+        view.fitHeightProperty().bind(pane.heightProperty().subtract(24));
+        image.errorProperty().addListener((observable, oldValue, failed) -> {
+            if (failed) {
+                viewer.close();
+                statusLabel.setText("Không mở được ảnh đã tải.");
+            }
+        });
+        viewer.setOnHidden(event -> {
+            if (fullImage == viewer) fullImage = null;
+        });
+        viewer.setScene(new Scene(pane, 760, 560));
+        viewer.show();
+    }
+
+    public void closeMedia() {
+        if (fullImage != null) fullImage.close();
+        if (inlinePlayer != null) inlinePlayer.close();
+        if (voiceComposer != null) voiceComposer.close();
+    }
+
+    private void openFile(MessageDto message) {
+        Path path = downloadedFiles.get(message.id());
+        if (path == null) return;
+        CompletableFuture.runAsync(() -> {
+            try {
+                if (!Files.isRegularFile(path)) throw new IOException("Tệp không còn trên máy.");
+                Desktop.getDesktop().open(path.toFile());
+            } catch (IOException | RuntimeException exception) {
+                UiThread.run(() -> statusLabel.setText("Không mở được tệp. Vị trí đã lưu: " + path));
+            }
+        });
+    }
+
+    private <T> void showTransfer(Transfer<T> transfer, String label, Consumer<T> success) {
+        activeTransfer = transfer;
+        transferLabel.setText(label);
+        transferProgress.setProgress(0);
+        transferBar.setManaged(true);
+        transferBar.setVisible(true);
+        updateAttachmentControls();
+        cancelTransferButton.setDisable(false);
+        transfer.result().whenComplete((result, error) -> UiThread.run(() -> {
+            activeTransfer = null;
+            transferBar.setVisible(false);
+            transferBar.setManaged(false);
+            updateAttachmentControls();
+            if (error == null) {
+                success.accept(result);
+            } else {
+                Throwable cause = error instanceof CompletionException ? error.getCause() : error;
+                statusLabel.setText(cause.getMessage());
+            }
+        }));
+    }
+
+    private void updateAttachmentControls() {
+        boolean disabled = activeConversation == null || activeTransfer != null;
+        if (attachButton != null) attachButton.setDisable(disabled);
+        if (imageButton != null) imageButton.setDisable(disabled);
+        if (videoButton != null) videoButton.setDisable(disabled);
+        if (voiceComposer != null) voiceComposer.update(activeConversation != null, activeTransfer != null);
+    }
+
+    private void updateProgress(double progress) {
+        UiThread.run(() -> transferProgress.setProgress(progress));
     }
 
     private void receiveMessage(MessageDto message) {

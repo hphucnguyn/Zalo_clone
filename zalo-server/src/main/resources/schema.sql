@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS attachments (
   uploaded_by BIGINT NOT NULL REFERENCES users(id),
   uploaded_at BIGINT NOT NULL
 );
+ALTER TABLE attachments ADD COLUMN IF NOT EXISTS sha256 CHAR(64);
 
 -- message_type: TEXT | EMOJI | FILE | IMAGE | VIDEO | SOUND | SYSTEM
 -- status: SENT | DELIVERED | SEEN

@@ -1,6 +1,7 @@
 package com.example.zalo.client.cache;
 
 import com.example.zalo.common.model.ConversationDto;
+import com.example.zalo.common.model.AttachmentDto;
 import com.example.zalo.common.model.MessageDto;
 import com.example.zalo.common.model.UserDto;
 import org.junit.jupiter.api.Test;
@@ -53,6 +54,22 @@ class MessageCacheTest {
         try (MessageCache reopened = MessageCache.open(directory, "an", 100)) {
             List<MessageDto> restored = reopened.loadRecent(7, 50).get(3, TimeUnit.SECONDS);
             assertEquals(messages, restored);
+        }
+    }
+
+    @Test
+    void restoresAttachmentMetadataAndUnicodeFromCachedHistory() throws Exception {
+        Path directory = Files.createTempDirectory("zalo-file-cache-test-");
+        AttachmentDto file = new AttachmentDto("Tài liệu.txt", 13, "a".repeat(64));
+        List<MessageDto> messages = List.of(
+                new MessageDto(10, 7, 1, "An", file.fileName(), 1_000, file),
+                new MessageDto(11, 7, 2, "Bình", "Tuyệt 👍🏽 🇻🇳", 2_000));
+
+        try (MessageCache cache = MessageCache.open(directory, "an", 100)) {
+            cache.saveMessages(messages).get(3, TimeUnit.SECONDS);
+        }
+        try (MessageCache cache = MessageCache.open(directory, "an", 100)) {
+            assertEquals(messages, cache.loadRecent(7, 50).get(3, TimeUnit.SECONDS));
         }
     }
 

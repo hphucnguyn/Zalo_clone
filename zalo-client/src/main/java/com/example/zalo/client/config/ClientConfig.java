@@ -18,7 +18,9 @@ public record ClientConfig(
         boolean cacheEnabled,
         Path cacheDirectory,
         int cacheMaxMessagesPerConversation,
-        String windowTitle) {
+        String windowTitle,
+        Path downloadDirectory,
+        int uploadChunkBytes) {
 
     public static ClientConfig load() {
         try (InputStream input = ClientConfig.class.getClassLoader().getResourceAsStream("client.properties")) {
@@ -45,7 +47,9 @@ public record ClientConfig(
                 Boolean.parseBoolean(required(properties, "cache.enabled")),
                 Path.of(required(properties, "cache.dir")),
                 positiveInt(properties, "cache.maxMessagesPerConversation"),
-                required(properties, "ui.title"));
+                required(properties, "ui.title"),
+                Path.of(properties.getProperty("download.dir", "downloads").trim()),
+                Integer.parseInt(properties.getProperty("upload.chunkBytes", "32768").trim()));
     }
 
     private static Path locateCertificate(Path configuredPath) {

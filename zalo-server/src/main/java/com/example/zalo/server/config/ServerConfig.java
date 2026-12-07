@@ -1,5 +1,7 @@
 package com.example.zalo.server.config;
 
+import com.example.zalo.common.model.AttachmentKind;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.Charset;
@@ -19,9 +21,16 @@ public record ServerConfig(
         TlsConfig tls,
         ProtocolConfig protocol,
         AuthConfig auth,
-        DatabaseConfig database) {
+        DatabaseConfig database,
+        StorageConfig storage) {
 
     private static final String RESOURCE_NAME = "server.properties";
+
+    public ServerConfig(String host, int port, int backlog, int maxClients, Duration readTimeout,
+                        TlsConfig tls, ProtocolConfig protocol, AuthConfig auth, DatabaseConfig database) {
+        this(host, port, backlog, maxClients, readTimeout, tls, protocol, auth, database,
+                new StorageConfig(Path.of("data/uploads"), 50L << 20, 10L << 20, 100L << 20, 20L << 20));
+    }
 
     public static ServerConfig load() {
         try (InputStream input = ServerConfig.class.getClassLoader().getResourceAsStream(RESOURCE_NAME)) {
@@ -73,7 +82,16 @@ public record ServerConfig(
                         nonNegativeInt(properties, "db.pool.minIdle"),
                         Duration.ofMillis(positiveInt(properties, "db.pool.connectionTimeoutMs")),
                         Duration.ofMillis(positiveInt(properties, "db.pool.idleTimeoutMs")),
-                        Duration.ofMillis(positiveInt(properties, "db.pool.maxLifetimeMs"))));
+                        Duration.ofMillis(positiveInt(properties, "db.pool.maxLifetimeMs"))),
+                new StorageConfig(Path.of(properties.getProperty("storage.uploadDir", "data/uploads").trim()),
+                        storageBytes(properties, "storage.maxFileMB", "50"),
+                        storageBytes(properties, "storage.maxImageMB", "10"),
+                        storageBytes(properties, "storage.maxVideoMB", "100"),
+                        storageBytes(properties, "storage.maxSoundMB", "20")));
+    }
+
+    private static long storageBytes(Properties properties, String key, String defaultValue) {
+        return Integer.parseInt(properties.getProperty(key, defaultValue).trim()) * 1024L * 1024L;
     }
 
     private static String required(Properties properties, String key) {
@@ -128,6 +146,24 @@ public record ServerConfig(
     }
 
     public record AuthConfig(int bcryptRounds, int maxLoginAttempts, Duration lockDuration) {
+    }
+
+    public record StorageConfig(Path uploadDirectory, long maxFileBytes, long maxImageBytes,
+                                long maxVideoBytes, long maxSoundBytes) {
+        public StorageConfig {
+            if (Math.min(Math.min(maxFileBytes, maxImageBytes), Math.min(maxVideoBytes, maxSoundBytes)) <= 0) {
+                throw new IllegalArgumentException("Storage limits must be positive");
+            }
+        }
+
+        public long maxBytes(AttachmentKind kind) {
+            return switch (kind) {
+                case FILE -> maxFileBytes;
+                case IMAGE -> maxImageBytes;
+                case VIDEO -> maxVideoBytes;
+                case SOUND -> maxSoundBytes;
+            };
+        }
     }
 
     public record DatabaseConfig(

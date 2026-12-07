@@ -2,10 +2,16 @@ package com.example.zalo.client.ui.component;
 
 import com.example.zalo.common.model.MessageDto;
 import com.example.zalo.common.model.MessageStatus;
+import com.example.zalo.common.model.AttachmentKind;
+import com.example.zalo.client.util.UiThread;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Node;
+import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
+import javafx.scene.image.Image;
+import javafx.scene.image.ImageView;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
@@ -14,7 +20,10 @@ import javafx.scene.shape.Circle;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.LongPredicate;
 
 /**
  * Zalo-style message bubble cell.
@@ -38,10 +47,22 @@ public final class MessageCell extends ListCell<MessageDto> {
 
     private final Function<Long, MessageStatus> statusProvider;
     private final long currentUserId;
+    private final Consumer<MessageDto> downloadFile;
+    private final Consumer<MessageDto> openFile;
+    private final LongPredicate isDownloaded;
+    private final Consumer<MessageDto> showMedia;
+    private final Function<MessageDto, CompletableFuture<Image>> previewProvider;
 
-    public MessageCell(Function<Long, MessageStatus> statusProvider, long currentUserId) {
+    public MessageCell(Function<Long, MessageStatus> statusProvider, long currentUserId,
+                       Consumer<MessageDto> downloadFile, Consumer<MessageDto> openFile, LongPredicate isDownloaded,
+                       Consumer<MessageDto> showMedia, Function<MessageDto, CompletableFuture<Image>> previewProvider) {
         this.statusProvider  = statusProvider;
         this.currentUserId   = currentUserId;
+        this.downloadFile = downloadFile;
+        this.openFile = openFile;
+        this.isDownloaded = isDownloaded;
+        this.showMedia = showMedia;
+        this.previewProvider = previewProvider;
         // Remove default list-cell chrome
         setStyle("-fx-background-color: transparent; -fx-padding: 2 16;");
     }
@@ -64,11 +85,7 @@ public final class MessageCell extends ListCell<MessageDto> {
     private HBox buildSentRow(MessageDto msg) {
         MessageStatus status = statusProvider.apply(msg.id());
 
-        // Bubble
-        Label content = new Label(msg.content());
-        content.setWrapText(true);
-        content.setMaxWidth(380);
-        content.setStyle("-fx-font-size: 14px; -fx-text-fill: #111;");
+        Node content = messageContent(msg);
 
         // Footer: time + status
         String statusTick = switch (status) {
@@ -116,10 +133,7 @@ public final class MessageCell extends ListCell<MessageDto> {
         Label senderName = new Label(msg.senderName());
         senderName.setStyle("-fx-font-size: 11px; -fx-font-weight: bold; -fx-text-fill: " + avatarColor + ";");
 
-        Label content = new Label(msg.content());
-        content.setWrapText(true);
-        content.setMaxWidth(380);
-        content.setStyle("-fx-font-size: 14px; -fx-text-fill: #222;");
+        Node content = messageContent(msg);
 
         Label footer = new Label(TIME_FMT.format(Instant.ofEpochMilli(msg.sentAt())));
         footer.setStyle("-fx-font-size: 10px; -fx-text-fill: #aaa;");
@@ -137,5 +151,78 @@ public final class MessageCell extends ListCell<MessageDto> {
         row.setAlignment(Pos.BOTTOM_LEFT);
         HBox.setMargin(bubble, new Insets(2, 60, 2, 0));
         return row;
+    }
+
+    private Node messageContent(MessageDto message) {
+        if (message.attachment() == null) {
+            Label text = new Label(message.content());
+            text.setWrapText(true);
+            text.setMaxWidth(380);
+            text.setStyle("-fx-font-size: 14px; -fx-text-fill: #222;");
+            return text;
+        }
+        AttachmentKind kind = message.attachment().kind();
+
+        Label name = new Label(message.attachment().fileName());
+        name.setWrapText(true);
+        name.setMaxWidth(350);
+        name.setStyle("-fx-font-size: 14px; -fx-font-weight: bold; -fx-text-fill: #172b4d;");
+        Label size = new Label(formatSize(message.attachment().sizeBytes()));
+        size.setStyle("-fx-font-size: 11px; -fx-text-fill: #64748b;");
+        Button download = new Button("Tải về");
+        download.setId("download-file-" + message.id());
+        download.setOnAction(event -> downloadFile.accept(message));
+        HBox actions = new HBox(6, download);
+        if (isDownloaded.test(message.id())) {
+            Button open = new Button("Mở tệp");
+            open.setId("open-file-" + message.id());
+            open.setOnAction(event -> openFile.accept(message));
+            actions.getChildren().add(open);
+        }
+        VBox content = new VBox(4, name, size, actions);
+        if (kind != AttachmentKind.FILE) {
+            String label = switch (kind) {
+                case IMAGE -> "Xem ảnh";
+                case VIDEO -> "Phát video";
+                case SOUND -> "Phát bản ghi";
+                case FILE -> throw new IllegalStateException("Files do not have inline actions");
+            };
+            Button view = new Button(label);
+            view.setId("view-media-" + message.id());
+            view.setOnAction(event -> showMedia.accept(message));
+            actions.getChildren().add(0, view);
+            if (kind.hasPreview()) content.getChildren().add(0, mediaPreview(message));
+        }
+        return content;
+    }
+
+    private Node mediaPreview(MessageDto message) {
+        ImageView image = new ImageView();
+        image.setId("preview-media-" + message.id());
+        image.setFitWidth(224);
+        image.setFitHeight(132);
+        image.setPreserveRatio(true);
+        image.setAccessibleText(message.attachment().fileName());
+        Label state = new Label("Đang tải ảnh xem trước…");
+        StackPane preview = new StackPane(image, state);
+        preview.setMinHeight(82);
+        preview.setPrefSize(224, 132);
+        preview.setStyle("-fx-background-color: #edf2f7; -fx-background-radius: 6;");
+        previewProvider.apply(message).whenComplete((loaded, error) -> UiThread.run(() -> {
+            if (error == null && !loaded.isError()) {
+                image.setImage(loaded);
+                state.setVisible(false);
+                preview.setOnMouseClicked(event -> showMedia.accept(message));
+            } else {
+                state.setText("Không tải được ảnh xem trước");
+            }
+        }));
+        return preview;
+    }
+
+    private static String formatSize(long size) {
+        if (size < 1024) return size + " B";
+        if (size < 1024 * 1024) return String.format("%.1f KiB", size / 1024.0);
+        return String.format("%.1f MiB", size / (1024.0 * 1024));
     }
 }

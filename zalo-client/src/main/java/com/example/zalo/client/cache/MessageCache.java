@@ -1,6 +1,7 @@
 package com.example.zalo.client.cache;
 
 import com.example.zalo.common.model.ConversationDto;
+import com.example.zalo.common.model.AttachmentDto;
 import com.example.zalo.common.model.MessageDto;
 import com.example.zalo.common.model.UserDto;
 import com.example.zalo.common.util.JsonUtil;
@@ -160,8 +161,9 @@ public final class MessageCache implements AutoCloseable {
             try (Connection connection = connect()) {
                 connection.setAutoCommit(false);
                 try (PreparedStatement insert = connection.prepareStatement("""
-                        INSERT INTO cached_messages (id, conversation_id, sender_id, sender_name, message_type, content, status, sent_at)
-                        VALUES (?, ?, ?, ?, 'TEXT', ?, 'SENT', ?)
+                        INSERT INTO cached_messages (id, conversation_id, sender_id, sender_name, message_type, content,
+                            attachment_json, status, sent_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 'SENT', ?)
                         ON CONFLICT(id) DO NOTHING
                         """);
                      PreparedStatement sync = connection.prepareStatement("""
@@ -173,8 +175,11 @@ public final class MessageCache implements AutoCloseable {
                         insert.setLong(2, message.conversationId());
                         insert.setLong(3, message.senderId());
                         insert.setString(4, message.senderName());
-                        insert.setString(5, message.content());
-                        insert.setLong(6, message.sentAt());
+                        AttachmentDto attachment = message.attachment();
+                        insert.setString(5, attachment == null ? "TEXT" : attachment.kind().name());
+                        insert.setString(6, message.content());
+                        insert.setString(7, attachment == null ? null : JsonUtil.valueToTree(attachment).toString());
+                        insert.setLong(8, message.sentAt());
                         insert.addBatch();
                         sync.setLong(1, message.conversationId());
                         sync.setLong(2, message.id());
@@ -218,7 +223,7 @@ public final class MessageCache implements AutoCloseable {
     public CompletableFuture<List<MessageDto>> loadConversationPreviews() {
         return submit(() -> {
             try (Connection connection = connect(); PreparedStatement statement = connection.prepareStatement("""
-                    SELECT m.id, m.conversation_id, m.sender_id, m.sender_name, m.content, m.sent_at
+                    SELECT m.id, m.conversation_id, m.sender_id, m.sender_name, m.content, m.sent_at, m.attachment_json
                     FROM cached_conversations c JOIN cached_messages m ON m.id = (
                         SELECT id FROM cached_messages WHERE conversation_id = c.id ORDER BY id DESC LIMIT 1)
                     """); ResultSet rows = statement.executeQuery()) {
@@ -233,7 +238,7 @@ public final class MessageCache implements AutoCloseable {
         return submit(() -> {
             try (Connection connection = connect();
                  PreparedStatement statement = connection.prepareStatement("""
-                         SELECT id, conversation_id, sender_id, sender_name, content, sent_at
+                         SELECT id, conversation_id, sender_id, sender_name, content, sent_at, attachment_json
                          FROM cached_messages WHERE conversation_id = ? ORDER BY id DESC LIMIT ?
                          """)) {
                 statement.setLong(1, conversationId);
@@ -323,9 +328,11 @@ public final class MessageCache implements AutoCloseable {
     }
 
     private static MessageDto readMessage(ResultSet result) throws SQLException {
+        String attachment = result.getString("attachment_json");
         return new MessageDto(
                 result.getLong("id"), result.getLong("conversation_id"), result.getLong("sender_id"),
-                result.getString("sender_name"), result.getString("content"), result.getLong("sent_at"));
+                result.getString("sender_name"), result.getString("content"), result.getLong("sent_at"),
+                attachment == null ? null : JsonUtil.readValue(attachment, AttachmentDto.class));
     }
 
     private void trimConversations(Connection connection, List<MessageDto> messages) throws SQLException {

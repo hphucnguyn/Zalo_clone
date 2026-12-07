@@ -5,6 +5,7 @@ import com.example.zalo.common.model.UserDto;
 import com.example.zalo.common.util.TimeUtil;
 import com.example.zalo.server.repository.ConversationRepository;
 import com.example.zalo.server.repository.MessageRepository;
+import com.example.zalo.server.repository.MessageRepository.StoredAttachment;
 import com.example.zalo.server.repository.ReceiptRepository;
 import com.example.zalo.common.model.MessageStatus;
 
@@ -34,17 +35,35 @@ public final class MessageService {
     }
 
     public SavedMessage sendText(UserDto sender, long conversationId, String contentInput) {
-        if (!conversationRepository.isMember(conversationId, sender.id())) {
-            throw new UnauthorizedConversationException();
-        }
+        requireMember(conversationId, sender.id());
         String content = validateContent(contentInput);
         long sentAt = TimeUtil.nowEpochMillis();
         long messageId = messageRepository.insertText(conversationId, sender.id(), content, sentAt);
-        long[] recipients = conversationRepository.memberIds(conversationId);
-        if (receiptRepository != null) {
-            receiptRepository.createSentReceipts(messageId, sender.id(), recipients);
-        }
         MessageDto message = new MessageDto(messageId, conversationId, sender.id(), sender.displayName(), content, sentAt);
+        return prepareDelivery(message);
+    }
+
+    public void requireMember(long conversationId, long userId) {
+        if (!conversationRepository.isMember(conversationId, userId)) throw new UnauthorizedConversationException();
+    }
+
+    public MessageDto saveFile(UserDto sender, long conversationId, StoredAttachment attachment) {
+        long sentAt = TimeUtil.nowEpochMillis();
+        long id = messageRepository.insertFile(conversationId, sender.id(), attachment, sentAt)
+                .orElseThrow(UnauthorizedConversationException::new);
+        return new MessageDto(id, conversationId, sender.id(), sender.displayName(), attachment.metadata().fileName(),
+                sentAt, attachment.metadata());
+    }
+
+    public StoredAttachment fileForMember(long messageId, long userId) {
+        return messageRepository.findFileForMember(messageId, userId).orElseThrow(UnauthorizedConversationException::new);
+    }
+
+    public SavedMessage prepareDelivery(MessageDto message) {
+        long[] recipients = conversationRepository.memberIds(message.conversationId());
+        if (receiptRepository != null) {
+            receiptRepository.createSentReceipts(message.id(), message.senderId(), recipients);
+        }
         return new SavedMessage(message, recipients);
     }
 

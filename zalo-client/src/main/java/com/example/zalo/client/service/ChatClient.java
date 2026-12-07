@@ -11,6 +11,7 @@ import com.example.zalo.common.protocol.Packet;
 import com.example.zalo.common.util.JsonUtil;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -28,9 +29,10 @@ import java.util.function.Consumer;
 import java.util.function.BiConsumer;
 
 /** Client-side protocol facade for direct conversations and realtime messages. */
-public final class ChatClient {
+public final class ChatClient implements AutoCloseable {
 
     private final TcpClient tcpClient;
+    private final AttachmentClient attachments;
     private final ConcurrentMap<String, CompletableFuture<ConversationDto>> pendingDirects = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, CompletableFuture<HistoryPage>> pendingHistory = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, CompletableFuture<ConversationDto>> pendingGroups = new ConcurrentHashMap<>();
@@ -52,9 +54,23 @@ public final class ChatClient {
     private volatile UserDto currentUser;
 
     public ChatClient(TcpClient tcpClient) {
+        this(tcpClient, Path.of("downloads"), 32_768);
+    }
+
+    public ChatClient(TcpClient tcpClient, Path downloadDirectory, int uploadChunkBytes) {
         this.tcpClient = tcpClient;
         tcpClient.addPacketConsumer(this::handlePacket);
         tcpClient.addDisconnectConsumer(this::handleDisconnect);
+        this.attachments = new AttachmentClient(tcpClient, downloadDirectory, uploadChunkBytes);
+    }
+
+    public AttachmentClient attachments() {
+        return attachments;
+    }
+
+    @Override
+    public void close() {
+        attachments.close();
     }
 
     public CompletableFuture<ConversationDto> openDirect(String username) {
@@ -206,23 +222,6 @@ public final class ChatClient {
         if (cache != null) {
             saveToCache(messagesByConversation.values().stream().flatMap(messages -> messages.values().stream()).toList());
         }
-
-    }
-
-    public void resetSession() {
-        messagesByConversation.clear();
-        statusesByMessage.clear();
-        presenceByUser.clear();
-        pendingDirects.clear();
-        pendingHistory.clear();
-        pendingGroups.clear();
-        knownConversations.clear();
-        discoveringConversations.clear();
-        pendingLists.clear();
-        pendingMembershipChanges.clear();
-        historyCheckpoints.clear();
-        historySyncs.clear();
-        currentUser = null;
     }
 
     public void setCurrentUser(UserDto user) {

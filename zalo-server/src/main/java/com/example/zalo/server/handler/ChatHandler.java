@@ -32,26 +32,29 @@ public final class ChatHandler implements PacketHandler {
                     session.authenticatedUser(),
                     packet.data().path("conversationId").asLong(-1),
                     packet.data().path("content").asText(null));
-            Packet delivered = Packet.of(MessageType.MESSAGE, packet.requestId(), saved.message());
-            for (long userId : saved.recipientIds()) {
-                for (ClientSession recipient : sessionRegistry.findByUserId(userId)) {
-                    try {
-                        packetWriter.write(recipient, delivered);
-                        if (messageService.receiptTrackingEnabled()
-                                && recipient.authenticatedUser().id() != saved.message().senderId()) {
-                            ReceiptNotifier.notifySender(messageService.markDelivered(
-                                    saved.message().id(), saved.message().conversationId(), recipient.authenticatedUser().id()),
-                                    sessionRegistry, packetWriter);
-                        }
-                    } catch (IOException ignored) {
-                        sessionRegistry.unregister(recipient);
-                    }
-                }
-            }
+            broadcast(session, packet.requestId(), saved);
         } catch (MessageService.UnauthorizedConversationException exception) {
             sendError(session, packet.requestId(), ErrorCode.UNAUTHORIZED, "Không có quyền gửi vào hội thoại này.");
         } catch (IllegalArgumentException exception) {
             sendError(session, packet.requestId(), ErrorCode.VALIDATION_FAILED, "Nội dung tin nhắn không hợp lệ.");
+        }
+    }
+
+    void broadcast(ClientSession origin, String requestId, MessageService.SavedMessage saved) {
+        for (long userId : saved.recipientIds()) {
+            for (ClientSession recipient : sessionRegistry.findByUserId(userId)) {
+                try {
+                    packetWriter.write(recipient, Packet.of(MessageType.MESSAGE, recipient == origin ? requestId : null, saved.message()));
+                    if (messageService.receiptTrackingEnabled() && userId != saved.message().senderId()) {
+                        ReceiptNotifier.notifySender(messageService.markDelivered(saved.message().id(), saved.message().conversationId(), userId),
+                                sessionRegistry, packetWriter);
+                    }
+                } catch (IOException ignored) {
+                    sessionRegistry.unregister(recipient);
+                } catch (MessageService.UnauthorizedConversationException ignored) {
+                    // A group member left during delivery. Other recipients can still receive the message.
+                }
+            }
         }
     }
 

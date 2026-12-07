@@ -7,5 +7,10 @@ public record MessageDto(
         long senderId,
         String senderName,
         String content,
-        long sentAt) {
+        long sentAt,
+        AttachmentDto attachment) {
+
+    public MessageDto(long id, long conversationId, long senderId, String senderName, String content, long sentAt) {
+        this(id, conversationId, senderId, senderName, content, sentAt, null);
+    }
 }

@@ -8,6 +8,7 @@ import com.example.zalo.client.ui.component.ProfileDialog;
 import com.example.zalo.client.ui.component.SettingsDialog;
 import com.example.zalo.client.util.UiThread;
 import com.example.zalo.common.model.ConversationDto;
+import com.example.zalo.common.model.AttachmentKind;
 import com.example.zalo.common.model.MessageDto;
 import com.example.zalo.common.model.UserDto;
 import com.example.zalo.common.model.FriendRequestDto;
@@ -82,6 +83,15 @@ public final class MainController {
     @FXML private Label offlineBanner;
     @FXML private ListView<ConversationDto> conversationsView;
     @FXML private Button btnEmoji;
+    @FXML private Button attachButton;
+    @FXML private Button imageButton;
+    @FXML private Button videoButton;
+    @FXML private Button recordButton;
+    @FXML private VBox mediaHost;
+    @FXML private HBox transferBar;
+    @FXML private Label transferLabel;
+    @FXML private ProgressBar transferProgress;
+    @FXML private Button cancelTransferButton;
 
     @FXML private Label topbarAvatarIcon;
     @FXML private Label conversationLabel;
@@ -160,6 +170,8 @@ public final class MainController {
         // Bind ChatController
         chatController.bind(messagesView, messageField, sendButton, loadOlderButton,
                 conversationLabel, statusLabel);
+        chatController.bindAttachments(attachButton, transferBar, transferLabel, transferProgress, cancelTransferButton);
+        chatController.bindMedia(mediaHost, imageButton, videoButton, recordButton);
         chatClient.setCurrentUser(currentUser);
 
         // Setup Conversations ListView
@@ -641,50 +653,36 @@ public final class MainController {
         }
     }
 
-    // --- ĐÃ CẬP NHẬT: CÁC HÀM CHỌN FILE THỰC TẾ ---
-
     @FXML
     private void handleSendImage() {
-        FileChooser fileChooser = new FileChooser();
-        fileChooser.setTitle("Chọn ảnh để gửi");
-        fileChooser.getExtensionFilters().addAll(
-                new FileChooser.ExtensionFilter("Image Files", "*.png", "*.jpg", "*.jpeg", "*.gif")
-        );
-        File selectedFile = fileChooser.showOpenDialog(null);
-        if (selectedFile != null) {
-            System.out.println("Đã chọn ảnh: " + selectedFile.getAbsolutePath());
-            showInfoAlert("Gửi hình ảnh", "Đã chọn ảnh: " + selectedFile.getName() + "\n(Chức năng gửi qua mạng đang phát triển)");
-        }
+        chooseAttachment(AttachmentKind.IMAGE, "Chọn ảnh để gửi", "Ảnh JPG, PNG, GIF");
     }
 
     @FXML
     private void handleSendFile() {
-        FileChooser fileChooser = new FileChooser();
-        fileChooser.setTitle("Chọn tệp tin để gửi");
-        File selectedFile = fileChooser.showOpenDialog(null);
-        if (selectedFile != null) {
-            System.out.println("Đã chọn file: " + selectedFile.getAbsolutePath());
-            showInfoAlert("Gửi file", "Đã chọn file: " + selectedFile.getName() + "\n(Chức năng gửi qua mạng đang phát triển)");
-        }
+        chooseAttachment(AttachmentKind.FILE, "Chọn tệp để gửi", "");
     }
 
     @FXML
     private void handleSendVideo() {
-        FileChooser fileChooser = new FileChooser();
-        fileChooser.setTitle("Chọn video để gửi");
-        fileChooser.getExtensionFilters().addAll(
-                new FileChooser.ExtensionFilter("Video Files", "*.mp4", "*.avi", "*.mkv")
-        );
-        File selectedFile = fileChooser.showOpenDialog(null);
-        if (selectedFile != null) {
-            System.out.println("Đã chọn video: " + selectedFile.getAbsolutePath());
-            showInfoAlert("Gửi video", "Đã chọn video: " + selectedFile.getName() + "\n(Chức năng gửi qua mạng đang phát triển)");
-        }
+        chooseAttachment(AttachmentKind.VIDEO, "Chọn video để gửi", "Video MP4 H.264");
     }
 
-    @FXML
-    private void handleRecordAudio() {
-        showInfoAlert("Tin nhắn thoại", "Chức năng thu âm đang được nhóm phát triển.");
+    private void chooseAttachment(AttachmentKind kind, String title, String filterName) {
+        ConversationDto conversation = chatController.activeConversation();
+        if (conversation == null) return;
+        FileChooser chooser = new FileChooser();
+        chooser.setTitle(title);
+        if (!kind.extensions().isEmpty()) {
+            chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(filterName,
+                    kind.extensions().stream().map(extension -> "*." + extension).toList()));
+        }
+        File selected = chooser.showOpenDialog(attachButton.getScene().getWindow());
+        if (selected != null) chatController.sendAttachment(conversation, selected.toPath(), kind);
+    }
+
+    public void closeMedia() {
+        chatController.closeMedia();
     }
 
     @FXML
