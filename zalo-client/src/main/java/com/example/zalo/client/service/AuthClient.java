@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.function.Consumer;
@@ -43,11 +44,25 @@ public final class AuthClient {
         return send(MessageType.LOGIN, Map.of("username", username, "password", password));
     }
 
+    public CompletableFuture<Void> ensureConnected() {
+        return CompletableFuture.runAsync(() -> {
+            try {
+                tcpClient.ensureConnected();
+            } catch (IOException exception) {
+                throw new CompletionException(exception);
+            }
+        });
+    }
+
     public void setDisconnectConsumer(Consumer<Throwable> consumer) {
         disconnectConsumer = consumer;
     }
 
     private CompletableFuture<AuthResponse> send(MessageType type, Map<String, String> data) {
+        return ensureConnected().thenCompose(ignored -> sendRequest(type, data));
+    }
+
+    private CompletableFuture<AuthResponse> sendRequest(MessageType type, Map<String, String> data) {
         String requestId = UUID.randomUUID().toString();
         CompletableFuture<AuthResponse> future = new CompletableFuture<>();
         pending.put(requestId, new PendingRequest(type, future));

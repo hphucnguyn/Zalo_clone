@@ -2,7 +2,7 @@ package com.example.zalo.client.ui.controller;
 
 import com.example.zalo.client.net.TcpClient;
 import com.example.zalo.client.service.AuthClient;
-import com.example.zalo.client.service.AuthResponse;
+import com.example.zalo.client.state.ConnectionState;
 import com.example.zalo.client.util.UiThread;
 import javafx.fxml.FXML;
 import javafx.scene.control.Button;
@@ -10,8 +10,6 @@ import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextField;
 
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
 import com.example.zalo.common.model.UserDto;
 
@@ -51,34 +49,19 @@ public final class LoginController {
         setActionsDisabled(true);
         statusLabel.setText("Đang kết nối an toàn tới server...");
         authClient.setDisconnectConsumer(ignored -> UiThread.run(() -> {
-            setActionsDisabled(true);
+            setActionsDisabled(false);
             statusLabel.setStyle("-fx-text-fill: #e53935;");
-            statusLabel.setText("Mất kết nối với server.");
+            statusLabel.setText("Mất kết nối với server. Bấm Đăng nhập để thử lại.");
         }));
 
-        if (tcpClient.state() == com.example.zalo.client.state.ConnectionState.AUTHENTICATED
-                || tcpClient.state() == com.example.zalo.client.state.ConnectionState.TLS_READY) {
+        authClient.ensureConnected().whenComplete((ignored, exception) -> UiThread.run(() -> {
             setActionsDisabled(false);
-            statusLabel.setStyle("-fx-text-fill: #2e7d32;");
-            statusLabel.setText("Đã kết nối TLS. Hãy đăng nhập.");
-            return;
-        }
-
-        CompletableFuture.runAsync(() -> {
-            try {
-                tcpClient.connect();
-            } catch (java.io.IOException exception) {
-                throw new CompletionException(exception);
-            }
-        }).whenComplete((ignored, exception) -> UiThread.run(() -> {
-            if (exception == null) {
-                setActionsDisabled(false);
+            if (exception == null && tcpClient.state() != ConnectionState.DISCONNECTED) {
                 statusLabel.setStyle("-fx-text-fill: #2e7d32;");
                 statusLabel.setText("Đã kết nối TLS. Hãy đăng nhập.");
             } else {
-                setActionsDisabled(true);
                 statusLabel.setStyle("-fx-text-fill: #e53935;");
-                statusLabel.setText("Không thể kết nối an toàn tới server.");
+                statusLabel.setText("Không thể kết nối an toàn tới server. Bấm Đăng nhập để thử lại.");
             }
         }));
     }
@@ -102,7 +85,7 @@ public final class LoginController {
             if (exception != null) {
                 statusLabel.setStyle("-fx-text-fill: #e53935;");
                 statusLabel.setText("Lỗi đăng nhập: Kiểm tra kết nối và thử lại.");
-                setActionsDisabled(tcpClient.state() == com.example.zalo.client.state.ConnectionState.DISCONNECTED);
+                setActionsDisabled(false);
                 return;
             }
             if (!response.successful()) {

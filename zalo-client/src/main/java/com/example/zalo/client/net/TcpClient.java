@@ -47,6 +47,9 @@ public final class TcpClient implements AutoCloseable {
     }
 
     public synchronized void connect() throws IOException {
+        if (receiveExecutor.isShutdown()) {
+            throw new IOException("Client connection has been closed");
+        }
         if (state.get() != ConnectionState.DISCONNECTED) {
             throw new IllegalStateException("Client is already connected or connecting");
         }
@@ -71,7 +74,7 @@ public final class TcpClient implements AutoCloseable {
             BufferedReader reader = new BufferedReader(
                     new InputStreamReader(tlsSocket.getInputStream(), StandardCharsets.UTF_8));
             state.set(ConnectionState.TLS_READY);
-            receiveExecutor.execute(new ReceiveLoop(reader, this::dispatchPacket, this::connectionClosed));
+            receiveExecutor.execute(new ReceiveLoop(reader, this::dispatchPacket, cause -> connectionClosed(tlsSocket, cause)));
         } catch (IOException | RuntimeException exception) {
             state.set(ConnectionState.DISCONNECTED);
             try {
@@ -80,6 +83,12 @@ public final class TcpClient implements AutoCloseable {
                 // The original connection error is more useful than a close error.
             }
             throw exception;
+        }
+    }
+
+    public synchronized void ensureConnected() throws IOException {
+        if (state.get() == ConnectionState.DISCONNECTED) {
+            connect();
         }
     }
 
@@ -141,18 +150,16 @@ public final class TcpClient implements AutoCloseable {
         }
     }
 
-    private void connectionClosed(Throwable cause) {
+    private synchronized void connectionClosed(SSLSocket closedSocket, Throwable cause) {
+        if (socket != closedSocket) return;
         cancelHeartbeat();
         state.set(ConnectionState.DISCONNECTED);
         packetSender = null;
-        SSLSocket currentSocket = socket;
         socket = null;
-        if (currentSocket != null) {
-            try {
-                currentSocket.close();
-            } catch (IOException ignored) {
-                // The receive loop already reported the connection failure.
-            }
+        try {
+            closedSocket.close();
+        } catch (IOException ignored) {
+            // The connection is already being torn down.
         }
         for (Consumer<Throwable> consumer : disconnectConsumers) {
             consumer.accept(cause);
@@ -161,37 +168,15 @@ public final class TcpClient implements AutoCloseable {
 
     @Override
     public synchronized void close() {
-        cancelHeartbeat();
+        resetConnection();
         heartbeatExecutor.shutdownNow();
-        SSLSocket currentSocket = socket;
-        socket = null;
-        packetSender = null;
-        state.set(ConnectionState.DISCONNECTED);
-        if (currentSocket != null) {
-            try {
-                currentSocket.close();
-            } catch (IOException ignored) {
-                // Closing an already failed connection is harmless.
-            }
-        }
         receiveExecutor.shutdownNow();
     }
 
     public synchronized void resetConnection() {
-        closeForReconnect();
-    }
-
-    private synchronized void closeForReconnect() {
-        cancelHeartbeat();
         SSLSocket currentSocket = socket;
-        socket = null;
-        packetSender = null;
-        state.set(ConnectionState.DISCONNECTED);
         if (currentSocket != null) {
-            try {
-                currentSocket.close();
-            } catch (IOException ignored) {
-            }
+            connectionClosed(currentSocket, new IOException("Client closed the connection"));
         }
     }
 

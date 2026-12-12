@@ -91,15 +91,31 @@ class ClientServerIntegrationTest {
     @Test
     void clientRegistersAndLogsInAgainstTlsServer() throws Exception {
         startServer();
-        AuthClient authClient = connectClient("localhost");
+        ClientConfig config = clientConfig("localhost");
+        client = new TcpClient(config, TrustStoreLoader.load(config));
+        AuthClient authClient = new AuthClient(client);
 
         AuthResponse registration = authClient.register("client_user", "correct-password", "Client User")
                 .get(3, TimeUnit.SECONDS);
+        client.resetConnection();
         AuthResponse login = authClient.login("client_user", "correct-password").get(3, TimeUnit.SECONDS);
 
         assertTrue(registration.successful());
         assertTrue(login.successful());
         assertEquals(ConnectionState.AUTHENTICATED, client.state());
+    }
+
+    @Test
+    void registrationReconnectsAfterUnauthenticatedConnectionExpires() throws Exception {
+        startServer();
+        AuthClient authClient = connectClient("localhost");
+        await(() -> client.state() == ConnectionState.DISCONNECTED);
+
+        AuthResponse registration = authClient.register("idle_client", "correct-password", "Idle Client")
+                .get(3, TimeUnit.SECONDS);
+
+        assertTrue(registration.successful());
+        assertEquals(ConnectionState.TLS_READY, client.state());
     }
 
     @Test
@@ -169,7 +185,7 @@ class ClientServerIntegrationTest {
     }
 
     private static void await(Condition condition) throws Exception {
-        long deadline = System.nanoTime() + Duration.ofSeconds(3).toNanos();
+        long deadline = System.nanoTime() + Duration.ofSeconds(6).toNanos();
         while (!condition.matches()) {
             if (System.nanoTime() >= deadline) {
                 throw new AssertionError("Timed out waiting for client connection state");

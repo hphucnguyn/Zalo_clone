@@ -1,7 +1,6 @@
 package com.example.zalo.client.ui.controller;
 
 import com.example.zalo.client.service.AuthClient;
-import com.example.zalo.client.service.AuthResponse;
 import com.example.zalo.client.util.UiThread;
 import javafx.fxml.FXML;
 import javafx.scene.control.Button;
@@ -77,13 +76,13 @@ public final class RegisterController {
 
         registerButton.setDisable(true);
         statusLabel.setStyle("-fx-text-fill: #3c4043;");
-        statusLabel.setText("Đang đăng ký tài khoản...");
+        statusLabel.setText("Đang kết nối và đăng ký tài khoản...");
 
         authClient.register(username, password, displayName, phoneNumber).whenComplete((response, exception) -> UiThread.run(() -> {
             registerButton.setDisable(false);
             if (exception != null) {
                 statusLabel.setStyle("-fx-text-fill: #e53935;");
-                statusLabel.setText("Lỗi đăng ký: " + exception.getMessage());
+                statusLabel.setText("Không thể hoàn tất đăng ký. Kiểm tra kết nối tới server và thử lại.");
                 return;
             }
             if (!response.successful()) {
