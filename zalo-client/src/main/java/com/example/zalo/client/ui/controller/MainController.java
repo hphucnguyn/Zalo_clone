@@ -82,6 +82,7 @@ public final class MainController {
     @FXML private VBox mediaHost;
     @FXML private HBox transferBar;
     @FXML private Label transferLabel;
+    @FXML private Label attachmentError;
     @FXML private ProgressBar transferProgress;
     @FXML private Button cancelTransferButton;
 
@@ -149,7 +150,7 @@ public final class MainController {
         // Bind ChatController
         chatController.bind(messagesView, messageField, sendButton, loadOlderButton,
                 conversationLabel, statusLabel);
-        chatController.bindAttachments(attachButton, transferBar, transferLabel, transferProgress, cancelTransferButton);
+        chatController.bindAttachments(attachButton, transferBar, transferLabel, attachmentError, transferProgress, cancelTransferButton);
         chatController.bindMedia(mediaHost, imageButton, videoButton, recordButton, microphoneMenu);
         chatClient.setCurrentUser(currentUser);
 

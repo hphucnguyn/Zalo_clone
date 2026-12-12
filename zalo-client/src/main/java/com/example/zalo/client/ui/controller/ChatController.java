@@ -58,6 +58,7 @@ public final class ChatController {
     private Button attachButton;
     private HBox transferBar;
     private Label transferLabel;
+    private Label attachmentError;
     private ProgressBar transferProgress;
     private Button cancelTransferButton;
     private Transfer<?> activeTransfer;
@@ -132,13 +133,15 @@ public final class ChatController {
         updateAttachmentControls();
     }
 
-    public void bindAttachments(Button attachButton, HBox transferBar, Label transferLabel,
+    public void bindAttachments(Button attachButton, HBox transferBar, Label transferLabel, Label attachmentError,
                                 ProgressBar transferProgress, Button cancelTransferButton) {
         this.attachButton = attachButton;
         this.transferBar = transferBar;
         this.transferLabel = transferLabel;
+        this.attachmentError = attachmentError;
         this.transferProgress = transferProgress;
         this.cancelTransferButton = cancelTransferButton;
+        attachmentError.managedProperty().bind(attachmentError.visibleProperty());
         attachButton.setDisable(true);
         cancelTransferButton.setOnAction(event -> {
             if (activeTransfer != null) {
@@ -247,7 +250,9 @@ public final class ChatController {
 
     public CompletableFuture<MessageDto> sendAttachment(ConversationDto conversation, Path path, AttachmentKind kind) {
         if (activeTransfer != null || conversation == null || !isActive(conversation)) {
-            return CompletableFuture.failedFuture(new IOException("Không thể gửi tệp lúc này."));
+            String message = activeTransfer != null ? "Đang truyền một tệp khác." : "Hội thoại đã thay đổi. Hãy chọn lại tệp.";
+            showAttachmentError(message);
+            return CompletableFuture.failedFuture(new IOException(message));
         }
         Transfer<MessageDto> transfer = chatClient.attachments().upload(conversation.id(), path, kind, this::updateProgress);
         showTransfer(transfer, "Đang gửi " + path.getFileName(),
@@ -320,6 +325,7 @@ public final class ChatController {
 
     public void closeMedia() {
         renderedMessages.stop();
+        if (attachmentError != null) attachmentError.setVisible(false);
         if (fullImage != null) fullImage.close();
         if (inlinePlayer != null) inlinePlayer.close();
         if (voiceComposer != null) voiceComposer.close();
@@ -340,6 +346,7 @@ public final class ChatController {
 
     private <T> void showTransfer(Transfer<T> transfer, String label, Consumer<T> success) {
         activeTransfer = transfer;
+        attachmentError.setVisible(false);
         transferLabel.setText(label);
         transferProgress.setProgress(0);
         transferBar.setManaged(true);
@@ -355,9 +362,14 @@ public final class ChatController {
                 success.accept(result);
             } else {
                 Throwable cause = error instanceof CompletionException ? error.getCause() : error;
-                statusLabel.setText(cause.getMessage());
+                showAttachmentError(cause.getMessage());
             }
         }));
+    }
+
+    private void showAttachmentError(String message) {
+        attachmentError.setText(message == null || message.isBlank() ? "Không thể truyền tệp." : message);
+        attachmentError.setVisible(true);
     }
 
     private void updateAttachmentControls() {

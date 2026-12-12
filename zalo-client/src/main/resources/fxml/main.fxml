@@ -99,6 +99,8 @@
 
                 <!-- Input Area -->
                 <VBox style="-fx-background-color: white; -fx-border-color: #e8e8e8 transparent transparent transparent; -fx-border-width: 1 0 0 0; -fx-padding: 8 12 10 12;">
+                    <Label fx:id="attachmentError" wrapText="true" maxWidth="Infinity" visible="false" managed="false"
+                           style="-fx-text-fill: #b91c1c; -fx-padding: 0 0 8 0;"/>
                     <HBox fx:id="transferBar" alignment="CENTER_LEFT" spacing="8" visible="false" managed="false" style="-fx-padding: 0 0 8 0;">
                         <Label fx:id="transferLabel" maxWidth="240"/>
                         <ProgressBar fx:id="transferProgress" progress="0" maxWidth="Infinity" HBox.hgrow="ALWAYS"/>
