@@ -2,7 +2,6 @@
 
 <?import javafx.geometry.Insets?>
 <?import javafx.scene.control.Button?>
-<?import javafx.scene.control.CheckBox?>
 <?import javafx.scene.control.Label?>
 <?import javafx.scene.control.ListView?>
 <?import javafx.scene.control.ProgressBar?>
@@ -39,16 +38,6 @@
         <StackPane fx:id="navContactsBtn" prefWidth="60" prefHeight="48" styleClass="nav-icon-btn" onMouseClicked="#navContacts">
             <Label text="👥" style="-fx-font-size: 20px;"/>
         </StackPane>
-        <StackPane fx:id="navTodoBtn" prefWidth="60" prefHeight="48" styleClass="nav-icon-btn" onMouseClicked="#navTodo">
-            <Label text="✅" style="-fx-font-size: 20px;"/>
-        </StackPane>
-        <StackPane fx:id="navCloudBtn" prefWidth="60" prefHeight="48" styleClass="nav-icon-btn" onMouseClicked="#navCloud">
-            <Label text="☁" style="-fx-font-size: 20px;"/>
-        </StackPane>
-        <Region VBox.vgrow="ALWAYS"/>
-        <StackPane fx:id="navSettingsBtn" prefWidth="60" prefHeight="48" styleClass="nav-icon-btn" onMouseClicked="#openSettings">
-            <Label text="⚙" style="-fx-font-size: 20px;"/>
-        </StackPane>
     </VBox>
 
     <!-- CENTRAL CONTENT -->
@@ -66,18 +55,9 @@
                         <Button fx:id="openDirectButton" text="→" onAction="#openDirect" style="-fx-background-color: transparent; -fx-text-fill: #0068ff; -fx-font-weight: bold; -fx-cursor: hand; -fx-font-size: 14px;"/>
                     </HBox>
                     <Region prefHeight="8"/>
-                    <HBox alignment="CENTER_LEFT" spacing="6">
-                        <TextField fx:id="groupNameField" promptText="Tạo nhóm mới..." onAction="#createGroup"
-                                   style="-fx-background-color: #f7f7f7; -fx-border-color: #e8e8e8; -fx-border-radius: 6; -fx-background-radius: 6; -fx-padding: 5 10; -fx-font-size: 12px;" HBox.hgrow="ALWAYS"/>
-                        <Button fx:id="createGroupButton" text="+" onAction="#createGroup"
-                                style="-fx-background-color: #0068ff; -fx-text-fill: white; -fx-background-radius: 6; -fx-padding: 4 10; -fx-font-size: 14px; -fx-font-weight: bold; -fx-cursor: hand;"/>
-                    </HBox>
+                    <Button fx:id="createGroupButton" text="Tạo nhóm" onAction="#createGroup"
+                            maxWidth="Infinity" styleClass="button-primary"/>
                 </VBox>
-                <HBox spacing="6" style="-fx-padding: 8 12 4 12; -fx-border-color: transparent transparent #f0f0f0 transparent; -fx-border-width: 0 0 1 0;">
-                    <Button text="Tất cả" styleClass="filter-chip"/>
-                    <Button text="Chưa đọc" styleClass="filter-chip"/>
-                    <Button text="Nhóm" styleClass="filter-chip"/>
-                </HBox>
                 <HBox alignment="CENTER_LEFT" style="-fx-padding: 8 12 4 12;">
                     <Label text="HỘI THOẠI" style="-fx-font-size: 11px; -fx-text-fill: #999; -fx-font-weight: bold;"/>
                     <Region HBox.hgrow="ALWAYS"/>
@@ -99,8 +79,6 @@
                         <Label fx:id="presenceLabel" text="" style="-fx-font-size: 12px; -fx-text-fill: #22c55e;"/>
                     </VBox>
                     <Region HBox.hgrow="ALWAYS"/>
-                    <Button text="📞" style="-fx-background-color: transparent; -fx-cursor: hand; -fx-font-size: 17px; -fx-padding: 4 6;" onAction="#handleCall"><tooltip><Tooltip text="Gọi thoại"/></tooltip></Button>
-                    <Button text="📌" style="-fx-background-color: transparent; -fx-cursor: hand; -fx-font-size: 17px; -fx-padding: 4 6;" onAction="#handlePinMessage"><tooltip><Tooltip text="Ghim tin nhắn"/></tooltip></Button>
                     <Button fx:id="addMemberButton" text="👥+" onAction="#toggleAddMemberBar" style="-fx-background-color: transparent; -fx-cursor: hand; -fx-font-size: 14px; -fx-padding: 4 6; -fx-text-fill: #0068ff;"><tooltip><Tooltip text="Thêm thành viên vào nhóm"/></tooltip></Button>
                     <Button text="ℹ" onAction="#toggleInfoPanel" style="-fx-background-color: transparent; -fx-cursor: hand; -fx-font-size: 18px; -fx-padding: 4 6; -fx-text-fill: #555;"><tooltip><Tooltip text="Thông tin hội thoại"/></tooltip></Button>
                 </HBox>
@@ -143,13 +121,10 @@
                         </Button>
                         <Button fx:id="videoButton" text="🎥" onAction="#handleSendVideo" style="-fx-background-color: transparent; -fx-font-size: 18px; -fx-cursor: hand; -fx-padding: 2 4;"><tooltip><Tooltip text="Gửi video"/></tooltip></Button>
                         <Button fx:id="recordButton" text="🎤" style="-fx-background-color: transparent; -fx-font-size: 16px; -fx-cursor: hand; -fx-padding: 2 4;"><tooltip><Tooltip text="Ghi âm hoặc dừng ghi"/></tooltip></Button>
-                        
-                        <Button text="📷" onAction="#handleScreenshot" style="-fx-background-color: transparent; -fx-font-size: 18px; -fx-cursor: hand; -fx-padding: 2 4;"><tooltip><Tooltip text="Chụp ảnh màn hình"/></tooltip></Button>
-                        <Button text="⏰" onAction="#handleReminder" style="-fx-background-color: transparent; -fx-font-size: 18px; -fx-cursor: hand; -fx-padding: 2 4;"><tooltip><Tooltip text="Tạo nhắc hẹn"/></tooltip></Button>
+
                     </HBox>
                     <HBox spacing="8" alignment="CENTER">
                         <TextField fx:id="messageField" promptText="Nhập tin nhắn..." onAction="#sendMessage" style="-fx-background-color: transparent; -fx-border-color: transparent; -fx-font-size: 14px; -fx-padding: 6 0;" HBox.hgrow="ALWAYS"/>
-                        <Button text="👍" onAction="#handleQuickLike" style="-fx-background-color: transparent; -fx-font-size: 20px; -fx-cursor: hand; -fx-padding: 2 4;"/>
                         <Button fx:id="sendButton" text="➤" onAction="#sendMessage" styleClass="send-button" disable="true"/>
                     </HBox>
                 </VBox>
@@ -172,8 +147,6 @@
                         <Separator/>
                         <VBox fx:id="infoMembersBox" spacing="8"><Label text="THÀNH VIÊN" style="-fx-font-size: 11px; -fx-font-weight: bold; -fx-text-fill: #888;"/><VBox fx:id="infoMembersList" spacing="6"/></VBox>
                         <Button fx:id="leaveGroupButton" text="Rời nhóm" onAction="#leaveGroup" visible="false" managed="false"/>
-                        <VBox spacing="8"><Label text="ẢNH &amp; VIDEO" style="-fx-font-size: 11px; -fx-font-weight: bold; -fx-text-fill: #888;"/><VBox fx:id="infoMediaContainer" spacing="6"><Label text="Chưa có ảnh/video nào." style="-fx-font-size: 11px; -fx-text-fill: #aaa;"/></VBox></VBox>
-                        <VBox spacing="8"><Label text="FILE &amp; TÀI LIỆU" style="-fx-font-size: 11px; -fx-font-weight: bold; -fx-text-fill: #888;"/><VBox fx:id="infoFilesContainer" spacing="6"><Label text="Chưa có tài liệu hoặc file nào." style="-fx-font-size: 11px; -fx-text-fill: #aaa;"/></VBox></VBox>
                     </VBox>
                 </ScrollPane>
             </VBox>
@@ -205,35 +178,5 @@
             </VBox>
         </HBox>
 
-        <!-- TAB 3: TO-DO VIEW -->
-        <VBox fx:id="todoViewContainer" HBox.hgrow="ALWAYS" visible="false" managed="false" style="-fx-background-color: #f9fafb; -fx-padding: 24 32;">
-            <HBox alignment="CENTER_LEFT" spacing="12"><Label text="Quản lý công việc (To-do)" style="-fx-font-size: 20px; -fx-font-weight: bold; -fx-text-fill: #111;"/><Region HBox.hgrow="ALWAYS"/><Button text="+ Việc cần làm mới" onAction="#handleCreateTodo" styleClass="button-primary"/></HBox>
-            <Region prefHeight="14"/>
-            <HBox spacing="8"><Button text="Tất cả việc" styleClass="filter-chip"/><Button text="Tôi giao" styleClass="filter-chip"/><Button text="Cần làm" styleClass="filter-chip"/><Button text="Đã hoàn thành" styleClass="filter-chip"/></HBox>
-            <Region prefHeight="18"/>
-            <HBox spacing="10" alignment="CENTER_LEFT" style="-fx-background-color: white; -fx-padding: 10 14; -fx-background-radius: 8; -fx-border-color: #e5e7eb; -fx-border-radius: 8;">
-                <TextField fx:id="newTodoField" promptText="Nhập công việc cần làm và nhấn Enter..." onAction="#handleCreateTodo" style="-fx-background-color: transparent; -fx-border-color: transparent; -fx-font-size: 14px;" HBox.hgrow="ALWAYS"/>
-                <Button text="Thêm việc" onAction="#handleCreateTodo" styleClass="button-primary" style="-fx-padding: 6 16;"/>
-            </HBox>
-            <Region prefHeight="16"/>
-            <ListView fx:id="todoListView" VBox.vgrow="ALWAYS" style="-fx-background-color: white; -fx-border-color: #e5e7eb; -fx-border-radius: 8; -fx-background-radius: 8;"/>
-        </VBox>
-
-        <!-- TAB 4: CLOUD VIEW -->
-        <VBox fx:id="cloudViewContainer" HBox.hgrow="ALWAYS" visible="false" managed="false" style="-fx-background-color: #f9fafb; -fx-padding: 24 32;">
-            <HBox alignment="CENTER_LEFT" spacing="12">
-                <StackPane><Circle radius="22" fill="#0068ff"/><Label text="☁" style="-fx-font-size: 20px; -fx-text-fill: white;"/></StackPane>
-                <VBox><Label text="Cloud của tôi" style="-fx-font-size: 20px; -fx-font-weight: bold; -fx-text-fill: #111;"/><Label text="Lưu trữ tin nhắn, ảnh và tài liệu cá nhân giữa các thiết bị" style="-fx-font-size: 13px; -fx-text-fill: #666;"/></VBox>
-                <Region HBox.hgrow="ALWAYS"/>
-                <Button text="Tải file lên Cloud" onAction="#handleUploadCloud" styleClass="button-primary"/>
-            </HBox>
-            <Region prefHeight="18"/>
-            <HBox spacing="10" alignment="CENTER_LEFT" style="-fx-background-color: white; -fx-padding: 12 16; -fx-background-radius: 8; -fx-border-color: #e5e7eb; -fx-border-radius: 8;">
-                <TextField fx:id="cloudNoteField" promptText="Lưu ghi chú nhanh vào Cloud của bạn..." onAction="#handleSaveCloudNote" style="-fx-background-color: transparent; -fx-border-color: transparent; -fx-font-size: 14px;" HBox.hgrow="ALWAYS"/>
-                <Button text="Lưu ghi chú" onAction="#handleSaveCloudNote" styleClass="button-primary"/>
-            </HBox>
-            <Region prefHeight="16"/>
-            <ListView fx:id="cloudListView" VBox.vgrow="ALWAYS" style="-fx-background-color: white; -fx-border-color: #e5e7eb; -fx-border-radius: 8; -fx-background-radius: 8;"/>
-        </VBox>
     </StackPane>
 </HBox>

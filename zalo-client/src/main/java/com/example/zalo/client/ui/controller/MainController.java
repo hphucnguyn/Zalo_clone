@@ -4,9 +4,9 @@ import com.example.zalo.client.net.TcpClient;
 import com.example.zalo.client.service.ChatClient;
 import com.example.zalo.client.service.FriendClient;
 import com.example.zalo.client.ui.component.ConversationCell;
+import com.example.zalo.client.ui.component.CreateGroupDialog;
 import com.example.zalo.client.ui.component.EmojiPicker;
 import com.example.zalo.client.ui.component.ProfileDialog;
-import com.example.zalo.client.ui.component.SettingsDialog;
 import com.example.zalo.client.util.UiThread;
 import com.example.zalo.common.model.ConversationDto;
 import com.example.zalo.common.model.AttachmentKind;
@@ -29,7 +29,6 @@ import javafx.stage.Stage;
 import javafx.stage.FileChooser;
 
 import java.io.File;
-import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
@@ -55,28 +54,20 @@ public final class MainController {
     private boolean showingRequests;
     private boolean showingGroups;
     private boolean updatingConversations;
-    private final ObservableList<String> todoItems = FXCollections.observableArrayList();
-    private final ObservableList<String> cloudItems = FXCollections.observableArrayList();
 
     // ── Nav Sidebar ──
     @FXML private StackPane navAvatarBtn;
     @FXML private Label welcomeLabel;
     @FXML private StackPane navChatBtn;
     @FXML private StackPane navContactsBtn;
-    @FXML private StackPane navTodoBtn;
-    @FXML private StackPane navCloudBtn;
-    @FXML private StackPane navSettingsBtn;
 
     // ── Tab Containers ──
     @FXML private HBox chatViewContainer;
     @FXML private HBox contactsViewContainer;
-    @FXML private VBox todoViewContainer;
-    @FXML private VBox cloudViewContainer;
 
     // ── Chat View Controls ──
     @FXML private TextField recipientUsernameField;
     @FXML private Button openDirectButton;
-    @FXML private TextField groupNameField;
     @FXML private Button createGroupButton;
     @FXML private Label statusLabel;
     @FXML private Label offlineBanner;
@@ -112,8 +103,6 @@ public final class MainController {
     @FXML private Label infoStatusLabel;
     @FXML private VBox infoMembersBox;
     @FXML private VBox infoMembersList;
-    @FXML private VBox infoMediaContainer;
-    @FXML private VBox infoFilesContainer;
 
     // ── Contacts View Controls ──
     @FXML private TextField contactSearchField;
@@ -121,14 +110,6 @@ public final class MainController {
     @FXML private Button subContactsFriendsBtn;
     @FXML private Button subContactsGroupsBtn;
     @FXML private Button subContactsRequestsBtn;
-
-    // ── Todo View Controls ──
-    @FXML private TextField newTodoField;
-    @FXML private ListView<String> todoListView;
-
-    // ── Cloud View Controls ──
-    @FXML private TextField cloudNoteField;
-    @FXML private ListView<String> cloudListView;
 
     public MainController(ChatClient chatClient, TcpClient tcpClient, UserDto currentUser, Runnable onLogout) {
         this(chatClient, tcpClient, currentUser, onLogout, new FriendClient(tcpClient));
@@ -162,9 +143,6 @@ public final class MainController {
             setActiveNav(navChatBtn);
         }
         if (navContactsBtn != null) Tooltip.install(navContactsBtn, new Tooltip("Danh bạ"));
-        if (navTodoBtn != null) Tooltip.install(navTodoBtn, new Tooltip("To-do (Giao việc)"));
-        if (navCloudBtn != null) Tooltip.install(navCloudBtn, new Tooltip("Cloud của tôi"));
-        if (navSettingsBtn != null) Tooltip.install(navSettingsBtn, new Tooltip("Cài đặt"));
 
         // Bind ChatController
         chatController.bind(messagesView, messageField, sendButton, loadOlderButton,
@@ -223,12 +201,6 @@ public final class MainController {
             if (packet.data().has("accepted")) { loadFriends(); loadFriendRequests(); }
         }));
 
-        // Setup Todo ListView (starts empty for real user tasks)
-        setupTodoView();
-
-        // Setup Cloud ListView (starts empty for real user notes)
-        setupCloudView();
-
         chatClient.refreshConversations().whenComplete((loaded, error) -> {
             if (error == null) return;
             chatClient.loadCachedConversations().whenComplete((cached, cacheError) -> UiThread.run(() -> {
@@ -254,31 +226,13 @@ public final class MainController {
     }
 
     @FXML
-    public void navTodo() {
-        setActiveNav(navTodoBtn);
-        showContainer(todoViewContainer);
-    }
-
-    @FXML
-    public void navCloud() {
-        setActiveNav(navCloudBtn);
-        showContainer(cloudViewContainer);
-    }
-
-    @FXML
-    public void openSettings() {
-        Stage stage = (Stage) welcomeLabel.getScene().getWindow();
-        SettingsDialog.show(stage);
-    }
-
-    @FXML
     public void openProfile() {
         Stage stage = (Stage) welcomeLabel.getScene().getWindow();
         ProfileDialog.show(stage, currentUser, onLogout, chatClient.avatars());
     }
 
     private void setActiveNav(StackPane targetBtn) {
-        StackPane[] navBtns = {navChatBtn, navContactsBtn, navTodoBtn, navCloudBtn};
+        StackPane[] navBtns = {navChatBtn, navContactsBtn};
         for (StackPane btn : navBtns) {
             if (btn != null) {
                 btn.getStyleClass().remove("active");
@@ -290,7 +244,7 @@ public final class MainController {
     }
 
     private void showContainer(Node activeNode) {
-        Node[] nodes = {chatViewContainer, contactsViewContainer, todoViewContainer, cloudViewContainer};
+        Node[] nodes = {chatViewContainer, contactsViewContainer};
         for (Node node : nodes) {
             if (node != null) {
                 boolean match = (node == activeNode);
@@ -433,28 +387,11 @@ public final class MainController {
 
     @FXML
     private void createGroup() {
-        String groupName = groupNameField.getText() == null ? "" : groupNameField.getText().trim();
-        if (groupName.isBlank()) {
-            statusLabel.setStyle("-fx-text-fill: #e53935;");
-            statusLabel.setText("Nhập tên nhóm.");
-            return;
-        }
-        createGroupButton.setDisable(true);
-        statusLabel.setStyle("-fx-text-fill: #3c4043;");
-        statusLabel.setText("Đang tạo nhóm...");
-
-        chatClient.createGroup(groupName).whenComplete((conversation, exception) -> UiThread.run(() -> {
-            createGroupButton.setDisable(false);
-            if (exception != null) {
-                statusLabel.setStyle("-fx-text-fill: #e53935;");
-                statusLabel.setText("Không thể tạo nhóm: " + exception.getMessage());
-                return;
-            }
+        CreateGroupDialog.show(createGroupButton.getScene().getWindow(), friendClient, chatClient).ifPresent(conversation -> {
             addOrSelectConversation(conversation);
             statusLabel.setStyle("-fx-text-fill: #2e7d32;");
             statusLabel.setText("Đã tạo nhóm: " + conversation.name());
-            groupNameField.clear();
-        }));
+        });
     }
 
     @FXML
@@ -590,19 +527,6 @@ public final class MainController {
         presenceLabel.setText(online ? "● Đang hoạt động" : "○ Offline");
     }
 
-    // ── Additional Rich Chat Feature Stubs ──
-
-    @FXML
-    private void handleCall() {
-        showInfoAlert("Cuộc gọi thoại", "Tính năng gọi thoại P2P yêu cầu giao thức UDP/Voice media.");
-    }
-
-    @FXML
-    private void handlePinMessage() {
-        statusLabel.setStyle("-fx-text-fill: #2e7d32;");
-        statusLabel.setText("Đã ghim tin nhắn vào đầu hội thoại.");
-    }
-
     @FXML
     private void handleInsertEmoji() {
         EmojiPicker.show(btnEmoji, emoji -> {
@@ -642,30 +566,6 @@ public final class MainController {
     public void closeMedia() {
         chatController.closeMedia();
     }
-
-    @FXML
-    private void handleScreenshot() {
-        showInfoAlert("Chụp ảnh màn hình", "Nhấn tổ hợp phím Alt + A để chụp màn hình.");
-    }
-
-    @FXML
-    private void handleReminder() {
-        showInfoAlert("Nhắc hẹn", "Tạo nhắc hẹn trong hội thoại.");
-    }
-
-    @FXML
-    private void handleQuickLike() {
-        ConversationDto active = chatController.activeConversation();
-        if (active != null) {
-            try {
-                chatClient.sendText(active.id(), "👍");
-            } catch (IOException e) {
-                statusLabel.setText("Không gửi được like.");
-            }
-        }
-    }
-
-    // ── Contacts View (100% REAL) ──
 
     private void setupContactsView() {
         Label emptyContactsLabel = new Label(
@@ -849,98 +749,6 @@ public final class MainController {
     }
 
 
-
-    // ── Todo View (REAL user-created tasks) ──
-
-    private void setupTodoView() {
-        Label emptyTodo = new Label("Chưa có công việc nào.\nNhập việc cần làm vào ô trên và nhấn Enter để tạo mới.");
-        emptyTodo.setStyle("-fx-text-fill: #94a3b8; -fx-font-size: 13px; -fx-text-alignment: CENTER;");
-        todoListView.setPlaceholder(emptyTodo);
-        todoListView.setItems(todoItems);
-
-        todoListView.setCellFactory(lv -> new ListCell<>() {
-            @Override
-            protected void updateItem(String item, boolean empty) {
-                super.updateItem(item, empty);
-                if (empty || item == null) {
-                    setGraphic(null);
-                    setText(null);
-                    return;
-                }
-                HBox row = new HBox(12);
-                row.setAlignment(Pos.CENTER_LEFT);
-                row.setStyle("-fx-padding: 10 14;");
-
-                CheckBox cb = new CheckBox();
-                Label lbl = new Label(item);
-                lbl.setStyle("-fx-font-size: 13px; -fx-text-fill: #333;");
-
-                cb.selectedProperty().addListener((obs, oldV, isDone) -> {
-                    if (isDone) {
-                        lbl.setStyle("-fx-font-size: 13px; -fx-text-fill: #999; -fx-strikethrough: true;");
-                    } else {
-                        lbl.setStyle("-fx-font-size: 13px; -fx-text-fill: #333; -fx-strikethrough: false;");
-                    }
-                });
-
-                row.getChildren().addAll(cb, lbl);
-                setGraphic(row);
-                setText(null);
-            }
-        });
-    }
-
-    @FXML
-    private void handleCreateTodo() {
-        String text = newTodoField.getText() == null ? "" : newTodoField.getText().trim();
-        if (!text.isBlank()) {
-            todoItems.add(0, text);
-            newTodoField.clear();
-        }
-    }
-
-    // ── Cloud View (REAL user-created notes) ──
-
-    private void setupCloudView() {
-        Label emptyCloud = new Label("Cloud của bạn đang trống.\nNhập ghi chú vào ô trên để lưu trữ cá nhân.");
-        emptyCloud.setStyle("-fx-text-fill: #94a3b8; -fx-font-size: 13px; -fx-text-alignment: CENTER;");
-        cloudListView.setPlaceholder(emptyCloud);
-        cloudListView.setItems(cloudItems);
-
-        cloudListView.setCellFactory(lv -> new ListCell<>() {
-            @Override
-            protected void updateItem(String item, boolean empty) {
-                super.updateItem(item, empty);
-                if (empty || item == null) {
-                    setGraphic(null);
-                    setText(null);
-                    return;
-                }
-                HBox row = new HBox(10);
-                row.setAlignment(Pos.CENTER_LEFT);
-                row.setStyle("-fx-padding: 12 16;");
-                Label lbl = new Label(item);
-                lbl.setStyle("-fx-font-size: 13px; -fx-text-fill: #333;");
-                row.getChildren().add(lbl);
-                setGraphic(row);
-                setText(null);
-            }
-        });
-    }
-
-    @FXML
-    private void handleSaveCloudNote() {
-        String note = cloudNoteField.getText() == null ? "" : cloudNoteField.getText().trim();
-        if (!note.isBlank()) {
-            cloudItems.add(0, "📝 " + note);
-            cloudNoteField.clear();
-        }
-    }
-
-    @FXML
-    private void handleUploadCloud() {
-        showInfoAlert("Tải lên Cloud", "Chức năng lưu trữ file cá nhân trên máy cục bộ.");
-    }
 
     private void showInfoAlert(String title, String message) {
         Alert alert = new Alert(Alert.AlertType.INFORMATION);

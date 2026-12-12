@@ -1,5 +1,6 @@
 package com.example.zalo.server.handler;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.example.zalo.common.model.ConversationDto;
 import com.example.zalo.common.model.UserDto;
 import com.example.zalo.common.protocol.ErrorCode;
@@ -12,6 +13,8 @@ import com.example.zalo.server.session.ClientSession;
 import com.example.zalo.server.session.SessionRegistry;
 
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -45,8 +48,34 @@ public final class GroupHandler implements PacketHandler {
     }
 
     private void create(ClientSession session, Packet packet) throws IOException {
-        ConversationDto group = groups.create(session.authenticatedUser(), packet.data().path("name").asText(null));
-        writer.write(session, Packet.of(MessageType.GROUP_CREATED, packet.requestId(), Map.of("conversation", group)));
+        UserDto owner = session.authenticatedUser();
+        String name = packet.data().path("name").asText(null);
+        JsonNode initialMembers = packet.data().get("memberIds");
+        ConversationDto group = initialMembers == null ? groups.create(owner, name)
+                : groups.create(owner, name, memberIds(initialMembers));
+        try {
+            writer.write(session, Packet.of(MessageType.GROUP_CREATED, packet.requestId(), Map.of("conversation", group)));
+        } finally {
+            Packet update = Packet.of(MessageType.CONVERSATION_UPDATED, null,
+                    Map.of("conversationId", group.id(), "action", "GROUP_CREATED"));
+            for (ConversationDto.Member member : group.members()) {
+                for (ClientSession recipient : sessions.findByUserId(member.user().id())) {
+                    if (recipient != session) writeNotification(recipient, update);
+                }
+            }
+        }
+    }
+
+    private static List<Long> memberIds(JsonNode members) {
+        if (!members.isArray()) throw new IllegalArgumentException("Expected a list of member IDs");
+        List<Long> ids = new ArrayList<>();
+        for (JsonNode member : members) {
+            if (!member.isIntegralNumber() || !member.canConvertToLong() || member.asLong() <= 0) {
+                throw new IllegalArgumentException("Invalid member ID");
+            }
+            ids.add(member.asLong());
+        }
+        return ids;
     }
     private void add(ClientSession session, Packet packet) throws IOException {
         long groupId = packet.data().path("conversationId").asLong(-1);

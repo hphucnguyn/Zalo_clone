@@ -149,6 +149,10 @@ public class ConversationRepository {
     }
 
     public long createGroup(long ownerId, String name, long createdAt) {
+        return createGroup(ownerId, name, createdAt, List.of());
+    }
+
+    public long createGroup(long ownerId, String name, long createdAt, List<Long> memberIds) {
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             try (PreparedStatement insert = connection.prepareStatement(
@@ -161,6 +165,9 @@ public class ConversationRepository {
                     if (!keys.next()) throw new SQLException("Group insert returned no id");
                     long id = keys.getLong(1);
                     addMember(connection, id, ownerId, "OWNER", createdAt);
+                    for (long memberId : memberIds) {
+                        addMember(connection, id, memberId, "MEMBER", createdAt);
+                    }
                     connection.commit();
                     return id;
                 }

@@ -90,8 +90,8 @@ public final class ChatClient implements AutoCloseable {
                 "content", content)));
     }
 
-    public CompletableFuture<ConversationDto> createGroup(String name) {
-        return request(MessageType.CREATE_GROUP, Map.of("name", name), pendingGroups);
+    public CompletableFuture<ConversationDto> createGroup(String name, List<Long> memberIds) {
+        return request(MessageType.CREATE_GROUP, Map.of("name", name, "memberIds", memberIds), pendingGroups);
     }
 
     public CompletableFuture<Void> addMember(long conversationId, String username) {

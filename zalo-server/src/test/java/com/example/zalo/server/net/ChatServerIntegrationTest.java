@@ -59,6 +59,7 @@ class ChatServerIntegrationTest {
     private static Path temporaryDirectory;
     private static Path keystore;
     private ChatServer server;
+    private InMemoryUserRepository users;
     private InMemoryConversationRepository conversations;
     private InMemoryMessageRepository messages;
 
@@ -345,6 +346,31 @@ class ChatServerIntegrationTest {
         }
     }
 
+    @Test
+    void groupStartsWithSelectedFriendsAndNotifiesTheirSessions() throws Exception {
+        startServer();
+        try (SSLSocket alice = tlsSocket(); SSLSocket bob = tlsSocket(); SSLSocket cam = tlsSocket()) {
+            long aliceId = registerAndLogin(alice, "alice_pick", "Alice");
+            long bobId = registerAndLogin(bob, "bob_pick", "Bob");
+            long camId = registerAndLogin(cam, "cam_pick", "Cam");
+            write(alice, JsonUtil.toJson(Packet.of(MessageType.CREATE_GROUP, "not-friends",
+                    Map.of("name", "Study", "memberIds", List.of(bobId, camId)))));
+            assertEquals("VALIDATION_FAILED", readUntilType(alice, MessageType.ERROR).data().path("code").asText());
+
+            users.friendIds.put(aliceId, Set.of(bobId, camId));
+            write(alice, JsonUtil.toJson(Packet.of(MessageType.CREATE_GROUP, "create-with-friends",
+                    Map.of("name", "Study", "memberIds", List.of(bobId, camId)))));
+            var group = readUntilType(alice, MessageType.GROUP_CREATED).data().path("conversation");
+            assertEquals(3, group.path("members").size());
+            assertEquals("OWNER", group.path("members").get(0).path("role").asText());
+            for (SSLSocket member : List.of(bob, cam)) {
+                var update = readUntilType(member, MessageType.CONVERSATION_UPDATED);
+                assertEquals("GROUP_CREATED", update.data().path("action").asText());
+                assertEquals(group.path("id").asLong(), update.data().path("conversationId").asLong());
+            }
+        }
+    }
+
     private void startServer() throws IOException {
         ServerConfig config = new ServerConfig(
                 "127.0.0.1",
@@ -357,7 +383,7 @@ class ChatServerIntegrationTest {
                 new ServerConfig.AuthConfig(4, 5, Duration.ofSeconds(60)),
                 new ServerConfig.DatabaseConfig("jdbc:unused", "unused", "unused", "schema.sql", 1, 0,
                         Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1)));
-        InMemoryUserRepository users = new InMemoryUserRepository();
+        users = new InMemoryUserRepository();
         conversations = new InMemoryConversationRepository();
         messages = new InMemoryMessageRepository();
         server = new ChatServer(config, SslContextFactory.create(config.tls()), new AuthService(
@@ -458,6 +484,7 @@ class ChatServerIntegrationTest {
 
     private static final class InMemoryUserRepository extends UserRepository {
         private final Map<String, UserAccount> users = new ConcurrentHashMap<>();
+        private final Map<Long, Set<Long>> friendIds = new ConcurrentHashMap<>();
         private final AtomicLong ids = new AtomicLong();
 
         private InMemoryUserRepository() {
@@ -471,6 +498,12 @@ class ChatServerIntegrationTest {
 
         @Override public Optional<UserDto> findPublicByUsername(String username) {
             return findByUsername(username).map(a -> new UserDto(a.id(), a.username(), a.displayName(), a.avatarPath(), false));
+        }
+
+        @Override public List<UserDto> findFriends(long userId) {
+            Set<Long> friends = friendIds.getOrDefault(userId, Set.of());
+            return users.values().stream().filter(account -> friends.contains(account.id()))
+                    .map(account -> new UserDto(account.id(), account.username(), account.displayName(), null, false)).toList();
         }
 
         @Override
@@ -512,7 +545,16 @@ class ChatServerIntegrationTest {
         }
 
         @Override public long createGroup(long ownerId, String name, long createdAt) {
-            long id = ids.incrementAndGet(); members.put(id, ConcurrentHashMap.newKeySet()); members.get(id).add(ownerId); owners.put(id, ownerId); return id;
+            return createGroup(ownerId, name, createdAt, List.of());
+        }
+        @Override public long createGroup(long ownerId, String name, long createdAt, List<Long> initialMembers) {
+            long id = ids.incrementAndGet();
+            Set<Long> roster = ConcurrentHashMap.newKeySet();
+            roster.add(ownerId);
+            roster.addAll(initialMembers);
+            members.put(id, roster);
+            owners.put(id, ownerId);
+            return id;
         }
         @Override public boolean isGroup(long conversationId) { return owners.containsKey(conversationId); }
         @Override public boolean isOwner(long conversationId, long userId) { return java.util.Objects.equals(owners.get(conversationId), userId); }
