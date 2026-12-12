@@ -1,6 +1,7 @@
 package com.example.zalo.server.repository;
 
 import com.example.zalo.common.model.ConversationDto;
+import com.example.zalo.common.model.ConversationSummary;
 import com.example.zalo.common.model.UserDto;
 
 import javax.sql.DataSource;
@@ -18,6 +19,13 @@ import java.util.OptionalLong;
 
 /** JDBC persistence for direct conversations and their memberships. */
 public class ConversationRepository {
+
+    private static final String UNREAD_MESSAGES = """
+            SELECT 1 FROM messages m
+            LEFT JOIN message_receipts receipt ON receipt.message_id = m.id AND receipt.user_id = mine.user_id
+            WHERE m.conversation_id = mine.conversation_id AND m.sender_id <> mine.user_id
+              AND (c.type = 'DIRECT' OR m.sent_at >= mine.joined_at) AND receipt.seen_at IS NULL
+            """;
 
     private final DataSource dataSource;
 
@@ -90,6 +98,56 @@ public class ConversationRepository {
             }
         } catch (SQLException exception) {
             throw new IllegalStateException("Could not list conversations", exception);
+        }
+    }
+
+    public List<ConversationSummary> listSummaries(long userId) {
+        String sql = """
+                SELECT mine.conversation_id, EXISTS (%s) AS unread, recent.id, recent.display_name,
+                       recent.preview, recent.sent_at
+                FROM conversation_members mine JOIN conversations c ON c.id = mine.conversation_id
+                LEFT JOIN LATERAL (
+                    SELECT m.id, sender.display_name, LEFT(m.content, 160) AS preview, m.sent_at
+                    FROM messages m JOIN users sender ON sender.id = m.sender_id
+                    WHERE m.conversation_id = mine.conversation_id
+                      AND (c.type = 'DIRECT' OR m.sent_at >= mine.joined_at)
+                    ORDER BY m.id DESC LIMIT 1
+                ) recent ON TRUE
+                WHERE mine.user_id = ?
+                """.formatted(UNREAD_MESSAGES);
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, userId);
+            try (ResultSet rows = statement.executeQuery()) {
+                List<ConversationSummary> summaries = new ArrayList<>();
+                while (rows.next()) {
+                    summaries.add(new ConversationSummary(rows.getLong("conversation_id"), rows.getBoolean("unread"),
+                            rows.getLong("id"), rows.getString("display_name"), rows.getString("preview"),
+                            rows.getLong("sent_at")));
+                }
+                return List.copyOf(summaries);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Could not load conversation summaries", exception);
+        }
+    }
+
+    public boolean hasUnreadMessages(long conversationId, long userId) {
+        String sql = """
+                SELECT EXISTS (
+                    SELECT 1 FROM conversation_members mine JOIN conversations c ON c.id = mine.conversation_id
+                    WHERE mine.conversation_id = ? AND mine.user_id = ? AND EXISTS (%s)
+                )
+                """.formatted(UNREAD_MESSAGES);
+        try (Connection connection = dataSource.getConnection();
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setLong(1, conversationId);
+            statement.setLong(2, userId);
+            try (ResultSet rows = statement.executeQuery()) {
+                return rows.next() && rows.getBoolean(1);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Could not check for unread messages", exception);
         }
     }
 

@@ -3,6 +3,7 @@ package com.example.zalo.client.service;
 import com.example.zalo.client.net.TcpClient;
 import com.example.zalo.client.cache.MessageCache;
 import com.example.zalo.common.model.ConversationDto;
+import com.example.zalo.common.model.ConversationSummary;
 import com.example.zalo.common.model.MessageDto;
 import com.example.zalo.common.model.MessageStatus;
 import com.example.zalo.common.model.UserDto;
@@ -23,6 +24,8 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
@@ -38,6 +41,8 @@ public final class ChatClient implements AutoCloseable {
     private final ConcurrentMap<String, CompletableFuture<HistoryPage>> pendingHistory = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, CompletableFuture<ConversationDto>> pendingGroups = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, CompletableFuture<List<ConversationDto>>> pendingLists = new ConcurrentHashMap<>();
+    private final AtomicBoolean summaryRefreshScheduled = new AtomicBoolean();
+    private volatile Map<Long, ConversationSummary> summariesByConversation = Map.of();
     private final ConcurrentMap<String, CompletableFuture<Void>> pendingMembershipChanges = new ConcurrentHashMap<>();
     private final Set<Long> knownConversations = new HashSet<>();
     private final Set<Long> discoveringConversations = new HashSet<>();
@@ -107,7 +112,21 @@ public final class ChatClient implements AutoCloseable {
     }
 
     public CompletableFuture<List<ConversationDto>> refreshConversations() {
-        return request(MessageType.LIST_CONVERSATIONS, Map.of(), pendingLists);
+        return request(MessageType.LIST_CONVERSATIONS, Map.of("includeSummaries", true), pendingLists);
+    }
+
+    public ConversationSummary conversationSummary(long conversationId) {
+        return summariesByConversation.get(conversationId);
+    }
+
+    private void scheduleSummaryRefresh() {
+        if (!summaryRefreshScheduled.compareAndSet(false, true)) return;
+        CompletableFuture.delayedExecutor(100, TimeUnit.MILLISECONDS).execute(() -> {
+            summaryRefreshScheduled.set(false);
+            if (tcpClient.state() == com.example.zalo.client.state.ConnectionState.AUTHENTICATED) {
+                refreshConversations();
+            }
+        });
     }
 
     public CompletableFuture<HistoryPage> loadOlderMessages(long conversationId, long beforeId, int limit) {
@@ -356,6 +375,12 @@ public final class ChatClient implements AutoCloseable {
             if (pending == null) return;
             List<ConversationDto> conversations = List.of(JsonUtil.treeToValue(
                     packet.data().path("conversations"), ConversationDto[].class));
+            Map<Long, ConversationSummary> summaries = new HashMap<>();
+            packet.data().path("summaries").forEach(node -> {
+                ConversationSummary summary = JsonUtil.treeToValue(node, ConversationSummary.class);
+                summaries.put(summary.conversationId(), summary);
+            });
+            summariesByConversation = Map.copyOf(summaries);
             knownConversations.clear();
             conversations.forEach(conversation -> knownConversations.add(conversation.id()));
             MessageCache cache = messageCache;
@@ -365,6 +390,10 @@ public final class ChatClient implements AutoCloseable {
             return;
         }
         if (packet.type() == MessageType.CONVERSATION_UPDATED) {
+            if ("READ_STATE_CHANGED".equals(packet.data().path("action").asText())) {
+                scheduleSummaryRefresh();
+                return;
+            }
             refreshConversations();
             if (packet.requestId() != null) {
                 CompletableFuture<Void> pending = pendingMembershipChanges.remove(packet.requestId());
@@ -380,13 +409,17 @@ public final class ChatClient implements AutoCloseable {
         }
         if (packet.type() == MessageType.MESSAGE) {
             MessageDto message = JsonUtil.treeToValue(packet.data(), MessageDto.class);
-            if (mergeMessage(message)) {
+            boolean added = mergeMessage(message);
+            if (added) {
                 saveToCache(List.of(message));
                 notifyMessageConsumers(message);
             }
             long id = message.conversationId();
             if (!knownConversations.contains(id) && discoveringConversations.add(id)) {
                 refreshConversations().whenComplete((list, error) -> discoveringConversations.remove(id));
+            } else if (added && currentUser != null && message.senderId() != currentUser.id()) {
+                ConversationSummary summary = conversationSummary(id);
+                if (summary == null || !summary.unread()) scheduleSummaryRefresh();
             }
             return;
         }

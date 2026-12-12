@@ -1,6 +1,7 @@
 package com.example.zalo.server.handler;
 
 import com.example.zalo.common.model.ConversationDto;
+import com.example.zalo.common.model.UserDto;
 import com.example.zalo.common.protocol.ErrorCode;
 import com.example.zalo.common.protocol.MessageType;
 import com.example.zalo.common.protocol.Packet;
@@ -29,8 +30,12 @@ public final class ConversationHandler implements PacketHandler {
     @Override
     public void handle(ClientSession session, Packet packet) throws IOException {
         if (packet.type() == MessageType.LIST_CONVERSATIONS) {
-            packetWriter.write(session, Packet.of(MessageType.CONVERSATIONS_LIST, packet.requestId(), Map.of(
-                    "conversations", conversationService.list(session.authenticatedUser()))));
+            UserDto user = session.authenticatedUser();
+            var conversations = conversationService.list(user);
+            var data = packet.data().path("includeSummaries").asBoolean()
+                    ? Map.of("conversations", conversations, "summaries", conversationService.summaries(user))
+                    : Map.of("conversations", conversations);
+            packetWriter.write(session, Packet.of(MessageType.CONVERSATIONS_LIST, packet.requestId(), data));
             return;
         }
         try {

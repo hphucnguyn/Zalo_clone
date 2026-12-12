@@ -1,6 +1,7 @@
 package com.example.zalo.client.ui.component;
 
 import com.example.zalo.common.model.ConversationDto;
+import com.example.zalo.common.model.ConversationSummary;
 import com.example.zalo.common.model.MessageDto;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -40,12 +41,15 @@ public final class ConversationCell extends ListCell<ConversationDto> {
     };
 
     private final Function<Long, MessageDto> latestMessage;
+    private final Function<Long, ConversationSummary> summaryProvider;
     private final Function<Long, Boolean> presenceProvider;
 
     public ConversationCell(
             Function<Long, MessageDto> latestMessage,
+            Function<Long, ConversationSummary> summaryProvider,
             Function<Long, Boolean> presenceProvider) {
         this.latestMessage = latestMessage;
+        this.summaryProvider = summaryProvider;
         this.presenceProvider = presenceProvider;
         setStyle("-fx-background-color: transparent; -fx-padding: 0;");
     }
@@ -56,6 +60,7 @@ public final class ConversationCell extends ListCell<ConversationDto> {
         setText(null);
         if (empty || item == null) {
             setGraphic(null);
+            setAccessibleText(null);
             return;
         }
 
@@ -84,9 +89,12 @@ public final class ConversationCell extends ListCell<ConversationDto> {
             avatarPane.getChildren().add(onlineDot);
         }
 
-        // Title
+        ConversationSummary summary = summaryProvider.apply(item.id());
+        boolean unread = summary != null && summary.unread();
+        String weight = unread ? "bold" : "normal";
         Label nameLabel = new Label(name);
-        nameLabel.setStyle("-fx-font-size: 13px; -fx-font-weight: bold; -fx-text-fill: #222;");
+        nameLabel.setId("conversation-title-" + item.id());
+        nameLabel.setStyle("-fx-font-size: 13px; -fx-font-weight: " + weight + "; -fx-text-fill: #222;");
         nameLabel.setMaxWidth(160);
 
         // Last message & time
@@ -94,13 +102,18 @@ public final class ConversationCell extends ListCell<ConversationDto> {
         String snippet = "Chưa có tin nhắn";
         String timeStr = "";
 
-        if (last != null) {
-            snippet = (last.senderName() != null ? last.senderName() + ": " : "") + last.content();
+        if (last != null && (summary == null || last.id() >= summary.messageId())) {
+            snippet = preview(last.senderName(), last.content());
             timeStr = formatTime(last.sentAt());
+        } else if (summary != null && summary.messageId() > 0) {
+            snippet = preview(summary.senderName(), summary.content());
+            timeStr = formatTime(summary.sentAt());
         }
 
         Label snippetLabel = new Label(snippet);
-        snippetLabel.setStyle("-fx-font-size: 11px; -fx-text-fill: #777;");
+        snippetLabel.setId("conversation-preview-" + item.id());
+        snippetLabel.setStyle("-fx-font-size: 11px; -fx-font-weight: " + weight
+                + "; -fx-text-fill: " + (unread ? "#222" : "#777") + ";");
         snippetLabel.setMaxWidth(160);
 
         Label timeLabel = new Label(timeStr);
@@ -117,7 +130,12 @@ public final class ConversationCell extends ListCell<ConversationDto> {
         root.setPadding(new Insets(10, 12, 10, 12));
         root.setStyle("-fx-background-color: transparent; -fx-cursor: hand;");
 
+        setAccessibleText(name + (unread ? ", có tin chưa xem. " : ". ") + snippet);
         setGraphic(root);
+    }
+
+    private static String preview(String senderName, String content) {
+        return (senderName == null ? "" : senderName + ": ") + (content == null ? "" : content);
     }
 
     private static String formatTime(long epochMillis) {

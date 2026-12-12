@@ -159,7 +159,7 @@ public final class MainController {
         conversationsView.setPlaceholder(emptyConvLabel);
         conversationsView.setItems(conversations);
         conversationsView.setCellFactory(ignored ->
-                new ConversationCell(chatClient::latestMessage, chatClient::isOnline));
+                new ConversationCell(chatClient::latestMessage, chatClient::conversationSummary, chatClient::isOnline));
         chatClient.loadCachedPreviews().thenRun(() -> UiThread.run(conversationsView::refresh));
         conversationsView.getSelectionModel().selectedItemProperty().addListener((obs, oldVal, newVal) -> {
             if (!updatingConversations && newVal != null) {
@@ -168,7 +168,10 @@ public final class MainController {
         });
 
         updateGroupControls(null);
-        chatClient.addConversationConsumer(loaded -> UiThread.run(() -> applyConversations(loaded)));
+        chatClient.addConversationConsumer(loaded -> UiThread.run(() -> {
+            applyConversations(loaded);
+            conversationsView.refresh();
+        }));
         chatClient.addSystemConsumer((id, content) -> UiThread.run(() -> {
             ConversationDto active = chatController.activeConversation();
             if (active != null && active.id() == id) {

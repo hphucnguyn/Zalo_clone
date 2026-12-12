@@ -83,6 +83,10 @@ public final class MessageService {
         return receiptRepository != null;
     }
 
+    public boolean hasUnreadMessages(long conversationId, long userId) {
+        return conversationRepository.hasUnreadMessages(conversationId, userId);
+    }
+
     public ReceiptUpdate markSeen(long messageId, long conversationId, long recipientId) {
         long senderId = messageRepository.findSenderId(messageId, conversationId)
                 .orElseThrow(() -> new IllegalArgumentException("Message not found"));

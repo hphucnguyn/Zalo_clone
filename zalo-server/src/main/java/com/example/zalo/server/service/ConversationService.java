@@ -1,6 +1,7 @@
 package com.example.zalo.server.service;
 
 import com.example.zalo.common.model.ConversationDto;
+import com.example.zalo.common.model.ConversationSummary;
 import com.example.zalo.common.model.UserDto;
 import com.example.zalo.common.util.TimeUtil;
 import com.example.zalo.server.repository.ConversationRepository;
@@ -34,6 +35,10 @@ public final class ConversationService {
 
     public List<ConversationDto> list(UserDto currentUser) {
         return conversationRepository.listForUser(currentUser.id());
+    }
+
+    public List<ConversationSummary> summaries(UserDto currentUser) {
+        return conversationRepository.listSummaries(currentUser.id());
     }
 
     public static final class ConversationNotFoundException extends RuntimeException {
