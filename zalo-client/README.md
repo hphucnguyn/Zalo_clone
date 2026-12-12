@@ -191,26 +191,17 @@ Ví dụ: Máy chủ có IP nội bộ là `192.168.1.20`, Máy client muốn k�
    - Mở cổng `5000` trên tường lửa (Windows Firewall / iptables).
 2. **Tại máy Client:**
    - Copy file `zalo-client/certificates/server.crt` từ máy Server sang thư mục `zalo-client/certificates/server.crt` của máy Client.
-   - Sửa file `zalo-client/src/main/resources/client.properties`:
-     ```properties
-     server.host=192.168.1.20
-     server.port=5000
-     tls.expectedHost=192.168.1.20
-     tls.truststore.path=certificates/server.crt
-     ```
-   - Chạy lệnh khởi động client:
-     ```bash
-     mvn -pl zalo-client javafx:run
+   - Đóng client cũ rồi chạy từ thư mục gốc repo. Đối số `-ServerHost` dùng IP LAN có trong chứng chỉ:
+     ```powershell
+     git pull --ff-only
+     .\scripts\run-client.ps1 -ServerHost 192.168.1.20
      ```
 
 ---
 
 #### 📌 Tình huống 3: Server đổi sang cổng khác (Ví dụ: `5050`)
 1. Trên Server (`server.properties`): Sửa `server.port=5050`.
-2. Trên Client (`client.properties`): Sửa `server.port=5050`.
-
-> 💡 **Lưu ý sau khi sửa file cấu hình:**
-> Vì file `client.properties` nằm trong thư mục tài nguyên (`src/main/resources`), khi chạy bằng lệnh `mvn -pl zalo-client javafx:run`, Maven sẽ tự động nạp phiên bản mới nhất vào thư mục biên dịch `target/classes`. Nếu sử dụng IDE (IntelliJ IDEA), hãy chọn **Rebuild Module** hoặc chạy lại ứng dụng để cấu hình mới có hiệu lực.
+2. Trên Windows, thêm `-ServerPort 5050` vào lệnh khởi động client.
 
 ---
 
@@ -224,24 +215,30 @@ Ví dụ: Máy chủ có IP nội bộ là `192.168.1.20`, Máy client muốn k�
 ### 6.2 Lệnh khởi chạy
 Tại thư mục gốc của dự án (`ZaloClone`):
 
+```powershell
+.\scripts\run-client.ps1
+```
+
+Launcher sẽ build và cài các module của repo vào kho Maven cục bộ trước khi chạy JavaFX. Với Linux hoặc macOS, chạy hai lệnh dưới đây sau khi cấu hình `client.properties`:
+
 ```bash
-# Khởi chạy Client bằng Maven JavaFX Plugin
+mvn -pl zalo-client -am clean install -DskipTests
 mvn -pl zalo-client javafx:run
 ```
 
 ### 6.3 Hướng dẫn Mở nhiều Client để Thử nghiệm (Multi-client Testing)
 Để kiểm tra tính năng trò chuyện thời gian thực giữa 2 người dùng:
-1. Mở cửa sổ Terminal thứ nhất:
-   ```bash
-   mvn -pl zalo-client javafx:run
+1. Mở PowerShell thứ nhất:
+   ```powershell
+   .\scripts\run-client.ps1
    ```
-   Đăng ký tài khoản: `userA` (Mật khẩu: `123456`, Tên: `Nguyễn Văn A`, SĐT: `0901234567`).
-2. Mở thêm một cửa sổ Terminal thứ hai:
-   ```bash
-   mvn -pl zalo-client javafx:run
+   Đăng ký tài khoản `userA` với mật khẩu `123456`, tên `Nguyễn Văn A` và số `+84901234567`.
+2. Mở PowerShell thứ hai sau khi cửa sổ đầu tiên đã chạy:
+   ```powershell
+   .\scripts\run-client.ps1 -NoBuild
    ```
-   Đăng ký tài khoản: `userB` (Mật khẩu: `123456`, Tên: `Trần Thị B`, SĐT: `0987654321`).
-3. Từ `userA`, vào mục Danh bạ -> Nhập số điện thoại `0987654321` -> Bấm **Kết bạn**.
+   Đăng ký tài khoản `userB` với mật khẩu `123456`, tên `Trần Thị B` và số `+84987654321`.
+3. Từ `userA`, mở Danh bạ, nhập số `+84987654321` rồi bấm **Kết bạn**.
 4. Cửa sổ `userB` sẽ nhận được thông báo lời mời kết bạn ngay lập tức -> Bấm **Đồng ý**.
 5. Cả hai người dùng bắt đầu nhắn tin qua lại và quan sát:
    - Tin nhắn hiển thị tức thì.
@@ -265,9 +262,7 @@ Nếu bạn muốn chạy Server ở Máy A và chạy Client ở Máy B trong c
    - Mở cổng `5000` trên Windows Firewall / Linux UFW.
 2. **Trên Máy Client (Máy B):**
    - Copy file `server.crt` vừa tạo từ Máy A vào thư mục `zalo-client/certificates/server.crt` của Máy B.
-   - Sửa file `zalo-client/src/main/resources/client.properties`:
-     ```properties
-     server.host=192.168.1.15
-     tls.expectedHost=192.168.1.15
+   - Chạy launcher với IP của Máy A:
+     ```powershell
+     .\scripts\run-client.ps1 -ServerHost 192.168.1.15
      ```
-   - Chạy lệnh: `mvn -pl zalo-client javafx:run`.

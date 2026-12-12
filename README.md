@@ -216,10 +216,10 @@ Nếu Server ở **Máy A** (`192.168.1.50`) và Client ở **Máy B**:
    ./scripts/gen-certs.sh 192.168.1.50
    ```
 2. Copy file `zalo-client/certificates/server.crt` từ Máy A sang Máy B.
-3. Trên Máy B, sửa file `zalo-client/src/main/resources/client.properties`:
-   ```properties
-   server.host=192.168.1.50
-   tls.expectedHost=192.168.1.50
+3. Trên Máy B, đóng client cũ, cập nhật mã nguồn rồi chạy từ thư mục gốc repo. Dùng địa chỉ của Máy A có trong chứng chỉ:
+   ```powershell
+   git pull --ff-only
+   .\scripts\run-client.ps1 -ServerHost 192.168.1.50
    ```
 4. Đảm bảo Firewall trên Máy A cho phép kết nối vào cổng `5000`.
 
@@ -323,9 +323,9 @@ docker compose ps
 ### Bước 3: Biên dịch toàn bộ dự án
 Tại thư mục gốc `ZaloClone`:
 ```bash
-mvn clean package
+mvn clean install
 ```
-> *Quá trình biên dịch sẽ tạo file thực thi Fat Jar `zalo-server/target/zalo-server.jar` và các file thư viện.*
+Lệnh này tạo `zalo-server/target/zalo-server.jar` và cập nhật các module trong kho Maven cục bộ. Trên Windows, `run-client.ps1` tự thực hiện bước cài đặt thư viện trước khi mở client.
 
 ---
 
@@ -370,26 +370,26 @@ INFO com.example.zalo.server.ServerMain - TLS chat server listening on 0.0.0.0:5
 Để kiểm tra hệ thống hoạt động đầy đủ, mở **2 cửa sổ dòng lệnh riêng biệt** để khởi động 2 Client:
 
 #### 🖥️ Khởi động Client 1 (Người dùng A):
-```bash
-mvn -pl zalo-client javafx:run
+```powershell
+.\scripts\run-client.ps1
 ```
 1. Chọn **Đăng ký tài khoản**:
    - Tên đăng nhập: `user_a`
    - Mật khẩu: `123456`
    - Tên hiển thị: `Nguyễn Văn A`
-   - Số điện thoại: `0901111222`
+   - Số điện thoại: `+84901111222`
 2. Bấm **Đăng ký** rồi quay lại đăng nhập.
 
 #### 🖥️ Khởi động Client 2 (Người dùng B):
 Mở một cửa sổ Terminal mới:
-```bash
-mvn -pl zalo-client javafx:run
+```powershell
+.\scripts\run-client.ps1 -NoBuild
 ```
 1. Chọn **Đăng ký tài khoản**:
    - Tên đăng nhập: `user_b`
    - Mật khẩu: `123456`
    - Tên hiển thị: `Trần Thị B`
-   - Số điện thoại: `0909999888`
+   - Số điện thoại: `+84909999888`
 2. Đăng nhập vào hệ thống.
 
 ---
@@ -427,4 +427,4 @@ mvn -pl zalo-client javafx:run
 | `SSLHandshakeException: No name matching localhost found` | Hostname truy cập không khớp với Common Name (CN) hoặc Subject Alternative Name (SAN) trong chứng chỉ. | Sinh lại chứng chỉ bằng script `gen-certs` với đúng tên host hoặc IP bạn kết nối tới (`scripts\gen-certs.bat <host>`). |
 | `password authentication failed for user` | Mật khẩu database trong `.env` không khớp với mật khẩu lúc tạo container PostgreSQL ban đầu. | Chạy lệnh `docker compose down -v` để xóa volume cũ, sau đó chạy lại `docker compose up -d` với mật khẩu mới trong `.env`. |
 | `Bind for 0.0.0.0:5433 failed: port is already allocated` | Cổng 5433 trên máy bạn đang bị chiếm dụng bởi một phần mềm khác. | Mở `docker-compose.yml` và đổi cổng host từ `5433:5432` thành một cổng khác (ví dụ: `5434:5432`), sau đó cập nhật `db.url` trong `server.properties`. |
-| `Error: Could not find or load main class` | Chưa biên dịch dự án hoặc thư mục `target` bị thiếu. | Chạy lại lệnh `mvn clean package` từ thư mục gốc dự án. |
+| `NoClassDefFoundError` hoặc `Could not find or load main class` | Thư viện dùng chung trong Maven đã cũ hoặc chưa được cài. | Mở lại bằng `scripts/run-client.ps1` hoặc chạy `mvn clean install` từ thư mục gốc rồi mở client. |
