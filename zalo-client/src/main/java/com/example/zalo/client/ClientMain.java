@@ -10,15 +10,23 @@ import com.example.zalo.client.cache.MessageCache;
 import com.example.zalo.client.ui.controller.LoginController;
 import com.example.zalo.client.ui.controller.RegisterController;
 import com.example.zalo.client.ui.controller.MainController;
+import com.example.zalo.client.util.UiThread;
 import com.example.zalo.common.model.UserDto;
 import javafx.application.Application;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.Scene;
+import javafx.scene.control.Alert;
 import javafx.stage.Stage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import javax.net.ssl.SSLContext;
+import java.io.IOException;
+import java.util.concurrent.CompletableFuture;
 
 /** JavaFX entry point for the Zalo Desktop client. */
 public final class ClientMain extends Application {
+    private static final Logger LOGGER = LoggerFactory.getLogger(ClientMain.class);
 
     private TcpClient tcpClient;
     private ClientConfig config;
@@ -92,14 +100,29 @@ public final class ClientMain extends Application {
     }
 
     public void showMainScreen(UserDto user) {
+        if (!config.cacheEnabled()) {
+            openChatScreen(user, false);
+            return;
+        }
+        ChatClient signedInSession = chatClient;
+        CompletableFuture.supplyAsync(() -> MessageCache.open(
+                config.cacheDirectory(), user.username(), config.cacheMaxMessagesPerConversation()))
+                .whenComplete((cache, error) -> UiThread.run(() -> {
+                    if (chatClient != signedInSession || !stage.isShowing()) {
+                        if (cache != null) cache.close();
+                        return;
+                    }
+                    if (cache != null) {
+                        messageCache = cache;
+                        chatClient.attachCache(cache);
+                    }
+                    if (error != null) LOGGER.warn("Could not open the local chat cache", error);
+                    openChatScreen(user, error != null);
+                }));
+    }
+
+    private void openChatScreen(UserDto user, boolean cacheUnavailable) {
         try {
-            if (config.cacheEnabled() && messageCache == null) {
-                messageCache = MessageCache.open(
-                        config.cacheDirectory(),
-                        user.username(),
-                        config.cacheMaxMessagesPerConversation());
-                chatClient.attachCache(messageCache);
-            }
             FXMLLoader loader = new FXMLLoader(ClientMain.class.getResource("/fxml/main.fxml"));
             loader.setControllerFactory(type -> {
                 if (type == MainController.class) {
@@ -115,8 +138,15 @@ public final class ClientMain extends Application {
             stage.setResizable(true);
             stage.setMinWidth(960);
             stage.setMinHeight(600);
-        } catch (java.io.IOException exception) {
-            throw new IllegalStateException("Could not open chat screen", exception);
+            if (cacheUnavailable) mainController.showCacheUnavailable();
+        } catch (IOException | RuntimeException | LinkageError exception) {
+            LOGGER.error("Could not open the chat screen after authentication", exception);
+            logout();
+            Alert message = new Alert(Alert.AlertType.ERROR);
+            message.initOwner(stage);
+            message.setHeaderText("Không mở được màn hình chat");
+            message.setContentText("Hãy mở lại client bằng scripts/run-client.ps1 để cập nhật thư viện.");
+            message.show();
         }
     }
 

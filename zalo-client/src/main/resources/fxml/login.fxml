@@ -87,7 +87,7 @@
             <!-- Register switcher -->
             <HBox alignment="CENTER" spacing="6">
                 <Label text="Chưa có tài khoản?" style="-fx-font-size: 13px; -fx-text-fill: #666;"/>
-                <Hyperlink text="Đăng ký tài khoản mới" onAction="#goToRegister"
+                <Hyperlink fx:id="registerLink" text="Đăng ký tài khoản mới" onAction="#goToRegister"
                            style="-fx-font-size: 13px; -fx-text-fill: #0068ff; -fx-font-weight: bold;"/>
             </HBox>
             <Region prefHeight="20"/>

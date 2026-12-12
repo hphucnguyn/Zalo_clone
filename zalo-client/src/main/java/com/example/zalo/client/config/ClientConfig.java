@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 
@@ -30,28 +31,40 @@ public record ClientConfig(
             }
             Properties properties = new Properties();
             properties.load(input);
-            return from(properties);
+            return from(properties, System.getenv());
         } catch (IOException exception) {
             throw new IllegalStateException("Could not load client.properties", exception);
         }
     }
 
     static ClientConfig from(Properties properties) {
+        return from(properties, Map.of());
+    }
+
+    static ClientConfig from(Properties properties, Map<String, String> environment) {
         Objects.requireNonNull(properties, "properties must not be null");
+        Properties effective = new Properties(properties);
+        override(effective, "server.host", environment.get("ZALO_CLIENT_SERVER_HOST"));
+        override(effective, "server.port", environment.get("ZALO_CLIENT_SERVER_PORT"));
+        override(effective, "tls.expectedHost", environment.get("ZALO_CLIENT_TLS_EXPECTED_HOST"));
         return new ClientConfig(
-                required(properties, "server.host"),
-                positiveInt(properties, "server.port"),
-                positiveInt(properties, "connect.timeoutMillis"),
-                locateCertificate(Path.of(required(properties, "tls.truststore.path"))),
-                required(properties, "tls.protocols").split(","),
-                required(properties, "tls.expectedHost"),
-                Boolean.parseBoolean(required(properties, "cache.enabled")),
-                Path.of(required(properties, "cache.dir")),
-                positiveInt(properties, "cache.maxMessagesPerConversation"),
-                required(properties, "ui.title"),
-                Path.of(properties.getProperty("download.dir", "downloads").trim()),
-                Integer.parseInt(properties.getProperty("upload.chunkBytes", "32768").trim()),
-                positiveInt(properties.getProperty("heartbeat.intervalSeconds", "30"), "heartbeat.intervalSeconds"));
+                required(effective, "server.host"),
+                positiveInt(effective, "server.port"),
+                positiveInt(effective, "connect.timeoutMillis"),
+                locateCertificate(Path.of(required(effective, "tls.truststore.path"))),
+                required(effective, "tls.protocols").split(","),
+                required(effective, "tls.expectedHost"),
+                Boolean.parseBoolean(required(effective, "cache.enabled")),
+                Path.of(required(effective, "cache.dir")),
+                positiveInt(effective, "cache.maxMessagesPerConversation"),
+                required(effective, "ui.title"),
+                Path.of(effective.getProperty("download.dir", "downloads").trim()),
+                Integer.parseInt(effective.getProperty("upload.chunkBytes", "32768").trim()),
+                positiveInt(effective.getProperty("heartbeat.intervalSeconds", "30"), "heartbeat.intervalSeconds"));
+    }
+
+    private static void override(Properties properties, String key, String value) {
+        if (value != null && !value.isBlank()) properties.setProperty(key, value.strip());
     }
 
     private static Path locateCertificate(Path configuredPath) {

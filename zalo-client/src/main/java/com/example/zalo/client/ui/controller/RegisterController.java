@@ -79,22 +79,25 @@ public final class RegisterController {
         statusLabel.setText("Đang kết nối và đăng ký tài khoản...");
 
         authClient.register(username, password, displayName, phoneNumber).whenComplete((response, exception) -> UiThread.run(() -> {
-            registerButton.setDisable(false);
             if (exception != null) {
+                registerButton.setDisable(false);
                 statusLabel.setStyle("-fx-text-fill: #e53935;");
                 statusLabel.setText("Không thể hoàn tất đăng ký. Kiểm tra kết nối tới server và thử lại.");
                 return;
             }
             if (!response.successful()) {
+                registerButton.setDisable(false);
                 statusLabel.setStyle("-fx-text-fill: #e53935;");
                 statusLabel.setText(response.message());
                 return;
             }
+            passwordField.clear();
+            confirmPasswordField.clear();
             statusLabel.setStyle("-fx-text-fill: #2e7d32;");
             statusLabel.setText("Đăng ký thành công! Đang chuyển sang màn hình Đăng nhập...");
             // Switch to login after a brief moment
             UiThread.runLater(1000, () -> {
-                if (onGoToLogin != null) {
+                if (onGoToLogin != null && registerButton.getScene() != null && registerButton.getScene().getWindow() != null) {
                     onGoToLogin.run();
                 }
             });

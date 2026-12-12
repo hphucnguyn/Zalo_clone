@@ -6,6 +6,7 @@ import com.example.zalo.client.state.ConnectionState;
 import com.example.zalo.client.util.UiThread;
 import javafx.fxml.FXML;
 import javafx.scene.control.Button;
+import javafx.scene.control.Hyperlink;
 import javafx.scene.control.Label;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.TextField;
@@ -24,6 +25,7 @@ public final class LoginController {
     @FXML private TextField usernameField;
     @FXML private PasswordField passwordField;
     @FXML private Button loginButton;
+    @FXML private Hyperlink registerLink;
     @FXML private Label statusLabel;
 
     public LoginController(
@@ -49,6 +51,7 @@ public final class LoginController {
         setActionsDisabled(true);
         statusLabel.setText("Đang kết nối an toàn tới server...");
         authClient.setDisconnectConsumer(ignored -> UiThread.run(() -> {
+            if (loginButton.getScene() == null || loginButton.getScene().getWindow() == null) return;
             setActionsDisabled(false);
             statusLabel.setStyle("-fx-text-fill: #e53935;");
             statusLabel.setText("Mất kết nối với server. Bấm Đăng nhập để thử lại.");
@@ -96,7 +99,6 @@ public final class LoginController {
             }
             passwordField.clear();
             authenticatedConsumer.accept(response.user());
-            setActionsDisabled(false);
         }));
     }
 
@@ -110,6 +112,7 @@ public final class LoginController {
     private void setActionsDisabled(boolean disabled) {
         if (loginButton != null) {
             loginButton.setDisable(disabled);
+            registerLink.setDisable(disabled);
         }
     }
 }

@@ -3,6 +3,7 @@ package com.example.zalo.client.ui.controller;
 import com.example.zalo.client.net.TcpClient;
 import com.example.zalo.client.service.ChatClient;
 import com.example.zalo.client.service.FriendClient;
+import com.example.zalo.client.state.ConnectionState;
 import com.example.zalo.client.ui.component.ConversationCell;
 import com.example.zalo.client.ui.component.CreateGroupDialog;
 import com.example.zalo.client.ui.component.EmojiPicker;
@@ -180,11 +181,9 @@ public final class MainController {
         offlineBanner.setManaged(false);
         offlineBanner.setVisible(false);
         tcpClient.addDisconnectConsumer(ignored -> UiThread.run(() -> {
-            offlineBanner.setManaged(true);
-            offlineBanner.setVisible(true);
-            statusLabel.setStyle("-fx-text-fill: #b45309;");
-            statusLabel.setText("Đang offline: xem lịch sử đã lưu.");
+            showOffline();
         }));
+        if (tcpClient.state() == ConnectionState.DISCONNECTED) showOffline();
 
         chatClient.addPresenceConsumer(ignored -> UiThread.run(() -> {
             refreshPresence();
@@ -209,6 +208,16 @@ public final class MainController {
                 statusLabel.setText("Không thể đồng bộ hội thoại với server.");
             }));
         });
+    }
+
+    private void showOffline() {
+        offlineBanner.setManaged(true);
+        offlineBanner.setVisible(true);
+    }
+
+    public void showCacheUnavailable() {
+        statusLabel.setText("Không mở được cache cục bộ");
+        statusLabel.setTooltip(new Tooltip("Client vẫn có thể gửi và tải lịch sử trực tiếp từ server."));
     }
 
     // ── Tab Switching ──

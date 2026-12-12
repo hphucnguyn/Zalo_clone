@@ -43,6 +43,7 @@ public final class RegisterHandler implements PacketHandler {
     private static String registerMessage(AuthResult.Failure failure) {
         return switch (failure) {
             case USERNAME_UNAVAILABLE -> "Tên đăng nhập đã được sử dụng.";
+            case PHONE_UNAVAILABLE -> "Số điện thoại đã được sử dụng.";
             default -> "Dữ liệu đăng ký không hợp lệ.";
         };
     }
