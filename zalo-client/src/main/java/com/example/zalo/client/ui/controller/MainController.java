@@ -77,6 +77,7 @@ public final class MainController {
     @FXML private Button imageButton;
     @FXML private Button videoButton;
     @FXML private Button recordButton;
+    @FXML private MenuButton microphoneMenu;
     @FXML private VBox mediaHost;
     @FXML private HBox transferBar;
     @FXML private Label transferLabel;
@@ -148,7 +149,7 @@ public final class MainController {
         chatController.bind(messagesView, messageField, sendButton, loadOlderButton,
                 conversationLabel, statusLabel);
         chatController.bindAttachments(attachButton, transferBar, transferLabel, transferProgress, cancelTransferButton);
-        chatController.bindMedia(mediaHost, imageButton, videoButton, recordButton);
+        chatController.bindMedia(mediaHost, imageButton, videoButton, recordButton, microphoneMenu);
         chatClient.setCurrentUser(currentUser);
 
         // Setup Conversations ListView

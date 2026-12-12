@@ -28,6 +28,7 @@ public final class InlineMediaPlayer extends VBox implements AutoCloseable {
     private final StackPane screen = new StackPane(video);
     private final Consumer<String> onError;
     private MediaPlayer player;
+    private Path playingPath;
 
     public InlineMediaPlayer(Consumer<String> onError) {
         this.onError = onError;
@@ -66,6 +67,7 @@ public final class InlineMediaPlayer extends VBox implements AutoCloseable {
             Media media = new Media(path.toUri().toString());
             MediaPlayer next = new MediaPlayer(media);
             player = next;
+            playingPath = path;
             title.setText(path.getFileName().toString());
             toggle.setText("Đang tải…");
             toggle.setDisable(true);
@@ -126,10 +128,15 @@ public final class InlineMediaPlayer extends VBox implements AutoCloseable {
         onError.accept("Không phát được tệp trong chat. Bạn có thể mở tệp bằng ứng dụng trên máy.");
     }
 
+    public void closeIfPlaying(Path path) {
+        if (path.equals(playingPath)) close();
+    }
+
     @Override
     public void close() {
         MediaPlayer previous = player;
         player = null;
+        playingPath = null;
         video.setMediaPlayer(null);
         if (previous != null) previous.dispose();
         setVisible(false);

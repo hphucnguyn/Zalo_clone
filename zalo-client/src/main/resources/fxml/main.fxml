@@ -4,6 +4,7 @@
 <?import javafx.scene.control.Button?>
 <?import javafx.scene.control.Label?>
 <?import javafx.scene.control.ListView?>
+<?import javafx.scene.control.MenuButton?>
 <?import javafx.scene.control.ProgressBar?>
 <?import javafx.scene.control.ScrollPane?>
 <?import javafx.scene.control.Separator?>
@@ -121,6 +122,9 @@
                         </Button>
                         <Button fx:id="videoButton" text="🎥" onAction="#handleSendVideo" style="-fx-background-color: transparent; -fx-font-size: 18px; -fx-cursor: hand; -fx-padding: 2 4;"><tooltip><Tooltip text="Gửi video"/></tooltip></Button>
                         <Button fx:id="recordButton" text="🎤" style="-fx-background-color: transparent; -fx-font-size: 16px; -fx-cursor: hand; -fx-padding: 2 4;"><tooltip><Tooltip text="Ghi âm hoặc dừng ghi"/></tooltip></Button>
+                        <MenuButton fx:id="microphoneMenu" text="Mic" style="-fx-font-size: 11px;">
+                            <tooltip><Tooltip text="Chọn thiết bị ghi âm"/></tooltip>
+                        </MenuButton>
 
                     </HBox>
                     <HBox spacing="8" alignment="CENTER">

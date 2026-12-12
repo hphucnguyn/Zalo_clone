@@ -15,6 +15,7 @@ import javafx.collections.ObservableList;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
+import javafx.scene.control.MenuButton;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.TextField;
 import javafx.scene.Scene;
@@ -121,12 +122,12 @@ public final class ChatController {
         for (Node node : messagesView.lookupAll(".chat-message-cell")) refresh.accept((MessageCell) node);
     }
 
-    public void bindMedia(VBox host, Button imageButton, Button videoButton, Button microphone) {
+    public void bindMedia(VBox host, Button imageButton, Button videoButton, Button microphone, MenuButton microphoneMenu) {
         this.imageButton = imageButton;
         this.videoButton = videoButton;
         inlinePlayer = new InlineMediaPlayer(statusLabel::setText);
-        voiceComposer = new VoiceComposer(microphone,
-                path -> sendAttachment(activeConversation, path, AttachmentKind.SOUND), statusLabel::setText);
+        voiceComposer = new VoiceComposer(microphone, microphoneMenu, inlinePlayer,
+                path -> sendAttachment(activeConversation, path, AttachmentKind.SOUND));
         host.getChildren().addAll(inlinePlayer, voiceComposer);
         updateAttachmentControls();
     }
