@@ -34,7 +34,7 @@ import java.util.function.LongPredicate;
  * <ul>
  *   <li>Sent messages: right-aligned, light-blue bubble (#dcf1ff)</li>
  *   <li>Received messages: left-aligned, white bubble with avatar circle</li>
- *   <li>Footer shows time and, for sent messages, the delivery status tick</li>
+ *   <li>Footer shows time and, for sent messages, the delivery status label</li>
  * </ul>
  */
 public final class MessageCell extends ListCell<MessageDto> {
@@ -131,19 +131,14 @@ public final class MessageCell extends ListCell<MessageDto> {
         MessageDto msg = getItem();
         if (sentFooter == null || msg == null) return;
         MessageStatus status = statusProvider.apply(msg.id());
-        String statusTick = switch (status) {
-            case SENT      -> "✓";
-            case DELIVERED -> "✓✓";
-            case SEEN      -> "✓✓";
-        };
-        String tickColor = (status == MessageStatus.SEEN) ? "#0068ff" : "#90a4ae";
-        sentFooter.setText(TIME_FMT.format(Instant.ofEpochMilli(msg.sentAt())) + "  " + statusTick);
-        sentFooter.setStyle("-fx-font-size: 10px; -fx-text-fill: " + tickColor + ";");
         String statusText = switch (status) {
             case SENT -> "Đã gửi";
             case DELIVERED -> "Đã nhận";
             case SEEN -> "Đã xem";
         };
+        String color = status == MessageStatus.SEEN ? "#0068ff" : "#475569";
+        sentFooter.setText(TIME_FMT.format(Instant.ofEpochMilli(msg.sentAt())) + " · " + statusText);
+        sentFooter.setStyle("-fx-font-size: 10px; -fx-text-fill: " + color + ";");
         sentFooter.setAccessibleText(statusText);
         sentFooter.getTooltip().setText(statusText);
     }
